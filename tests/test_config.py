@@ -11,7 +11,7 @@ from nosteam2steam.config import (
     generate_shortcut_id,
     steamid64_to_accountid,
     accountid_to_steamid64,
-    get_noSteam2Steam_dir,
+    get_nosteam2steam_dir,
     STEAMID64_BASE,
 )
 
@@ -46,7 +46,7 @@ class TestConfig(unittest.TestCase):
 
     def test_get_nosteam2steam_dir_fallback(self):
         with patch.dict(os.environ, {"XDG_DATA_HOME": "/tmp/test_xdg_data"}):
-            dir_path = get_noSteam2Steam_dir()
+            dir_path = get_nosteam2steam_dir()
             self.assertIsInstance(dir_path, Path)
             self.assertTrue(str(dir_path).endswith("noSteam2Steam"))
 

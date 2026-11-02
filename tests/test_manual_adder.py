@@ -1,5 +1,7 @@
 """Unit tests for manual game addition and heuristic name cleanup."""
 
+import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch, MagicMock
@@ -177,6 +179,34 @@ class TestManualAdder(unittest.TestCase):
                 remaining = json.loads(cand_file.read_text())
                 self.assertEqual(len(remaining), 1)
                 self.assertEqual(remaining[0]["folder_name"], "OtherGame")
+
+    def test_unmatched_candidates_pure_user_state_db(self):
+        from nosteam2steam.identification.manual_adder import _purge_unmatched_candidate, load_unmatched_candidates
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = os.path.join(tmp_dir, "test_candidates.sqlite3")
+            user_db = UserStateDatabase(db_path=db_path, auto_migrate=False)
+
+            real_exe = os.path.join(tmp_dir, "game.exe")
+            Path(real_exe).touch()
+
+            candidates = [
+                {"folder_name": "Game1", "exe_path": real_exe},
+                {"folder_name": "Game2", "exe_path": "/nonexistent/game.exe"},
+            ]
+            user_db.save_unmatched_candidates(candidates)
+
+            # Test loading via UserStateDatabase
+            loaded = load_unmatched_candidates(user_db)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]["folder_name"], "Game1")
+
+            # Test purging via UserStateDatabase
+            _purge_unmatched_candidate(real_exe, user_db)
+            remaining_db = user_db.get_unmatched_candidates()
+            self.assertEqual(len(remaining_db), 1)
+            self.assertEqual(remaining_db[0]["folder_name"], "Game2")
 
 
 

@@ -27,14 +27,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip setuptools wheel
           pip install -r requirements.txt
-          pip install pyinstaller pytest ruff mypy pyright
+          pip install -e .
+          pip install pyinstaller pytest pytest-cov hypothesis ruff mypy pyright
 
       - name: Run verification test suite and static analysis
         run: |
           pytest
-          ruff check nosteam2steam tests
-          mypy nosteam2steam tests
-          pyright nosteam2steam tests
+          ruff check src tests
+          mypy src tests
+          pyright src tests
 
       - name: Compile standalone executable
         run: |

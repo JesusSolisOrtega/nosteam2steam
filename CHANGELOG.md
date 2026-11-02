@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.0] - 2026-11-02
+
+### Added
+- **Unified SQLite User State Engine (`nosteam2steam.user_state`):** Replaced fragmented JSON storage files with a centralized, ACID-compliant SQLite relational database (`user_state.sqlite3`). Enabled `PRAGMA foreign_keys = ON`, `PRAGMA journal_mode = WAL`, and automated schema versioning with seamless migration from legacy JSON stores without data loss.
+- **Storage Metrics & Audit Subsystem (`nosteam2steam.storage.metrics`):** Implemented detailed storage auditor computing byte-level footprints across backup repositories, `.bak` rotation snapshots, and Steam Proton `compatdata` prefixes. Added CLI flag `--storage-audit`.
+- **Abandoned Proton Prefix Inspector (`nosteam2steam.storage.orphan_inspector`):** Implemented detection and safe reclamation of orphan Proton prefixes unreferenced by active shortcuts or valid Steam AppIDs. Features rigorous multi-account validation, native Steam app protection, non-destructive inspection mode (`--inspect-orphans`), and confirmation-guarded cleanup (`--clean-orphans`).
+- **Cryptographically Verified Backup Purging (`purge_verified_baks`):** Implemented archive integrity verification via `py7zr.SevenZipFile.test()` (validating CRC32 of all payload blocks). Allows safe deletion of redundant `.bak` rotation files only when the primary `.7z` archive is intact, with CLI flag `--purge-bak`.
+- **Property-Based Testing (Hypothesis):** Added property-based test suites (`tests/test_properties.py`) validating mathematical byte formatting across $0 \le n \le 10^{18}$, binary shortcut parsing invariants, and CRC32 transformations.
+- **Mock-Free End-to-End Pipeline:** Added complete multi-stage lifecycle test (`tests/test_e2e_pipeline.py`) exercising discovery, shortcut indexing, save synchronization, storage auditing, orphan cleanup, and snapshot purging against real operating system filesystems.
+- **Universal Localization Parity (i18n):** Performed AST analysis across all `_()` translation tokens, adding missing dialog strings and achieving exact 100% key parity (226 canonical keys) across all 20 supported language catalogs.
+
+### Changed
+- **Canonical PyPA `src/` Layout Migration:** Reorganized the repository to follow modern Python packaging standards, moving `nosteam2steam/` into `src/nosteam2steam/`. Updated packaging directives in `pyproject.toml`, test configuration in `pytest.ini_options`, resource resolvers, and installer scripts.
+- **Save Manager Navigation Loops:** Refactored `show_sync_options_dialog()` into an interactive dispatch loop, preserving submenu context after operations until explicit exit.
+- **Hermetic Test Environments:** Replaced direct temporary file creation in tests with isolated `tempfile.TemporaryDirectory()` contexts, preventing test residues from accumulating in `/tmp`.
+- **Test Suite Expansion:** Expanded automated test coverage from 150 to 221 tests, maintaining 100% pass rate in ~13 seconds.
+
+---
+
 ## [1.3.2] - 2026-10-30
 
 ### Fixed

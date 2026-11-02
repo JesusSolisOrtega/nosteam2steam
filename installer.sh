@@ -65,7 +65,7 @@ if command -v rsync &> /dev/null; then
         --exclude='tests' \
         ./ "$INSTALL_DIR/"
 else
-    cp -r nosteam2steam "$INSTALL_DIR/"
+    [ -d "src" ] && cp -r src "$INSTALL_DIR/" || cp -r nosteam2steam "$INSTALL_DIR/"
     cp -r assets "$INSTALL_DIR/"
     cp noSteam2Steam.py "$INSTALL_DIR/"
     [ -f "requirements.txt" ] && cp requirements.txt "$INSTALL_DIR/"

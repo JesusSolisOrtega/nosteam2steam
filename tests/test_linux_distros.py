@@ -69,11 +69,11 @@ class TestLinuxDistrosCompatibility(unittest.TestCase):
             {{
                 "0"
                 {{
-                    "path"    "{str(root)}"
+                    "path"    "{root}"
                 }}
                 "1"
                 {{
-                    "path"    "{str(secondary_lib)}"
+                    "path"    "{secondary_lib}"
                 }}
             }}
             '''

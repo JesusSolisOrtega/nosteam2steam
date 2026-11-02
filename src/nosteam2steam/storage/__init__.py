@@ -1,0 +1,35 @@
+"""Storage auditing, metrics analysis, and orphan Proton prefix inspection subsystem."""
+
+from nosteam2steam.storage.orphan_inspector import (
+    OrphanPrefixInspector,
+    PrefixInfo,
+    format_bytes_human,
+    interactive_orphan_inspector,
+)
+from nosteam2steam.storage.metrics import (
+    BackupGameMetric,
+    BakCandidateInfo,
+    StorageAuditReport,
+    StorageAuditor,
+    collect_bak_candidates,
+    interactive_purge_baks,
+    interactive_storage_audit,
+    purge_verified_baks,
+    verify_archive_integrity,
+)
+
+__all__ = [
+    "OrphanPrefixInspector",
+    "PrefixInfo",
+    "format_bytes_human",
+    "interactive_orphan_inspector",
+    "BackupGameMetric",
+    "BakCandidateInfo",
+    "StorageAuditReport",
+    "StorageAuditor",
+    "collect_bak_candidates",
+    "interactive_purge_baks",
+    "interactive_storage_audit",
+    "purge_verified_baks",
+    "verify_archive_integrity",
+]

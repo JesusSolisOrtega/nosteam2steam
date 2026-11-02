@@ -22,7 +22,7 @@ from nosteam2steam.backup.path_converter import transform_path_from_windows_to_p
 class TestSteamOSCompatibility(unittest.TestCase):
     def test_no_hardcoded_developer_paths_in_package(self):
         """Verify that developer-specific host paths are not hardcoded in the codebase."""
-        package_root = Path(__file__).resolve().parent.parent / "nosteam2steam"
+        package_root = Path(__file__).resolve().parent.parent / "src" / "nosteam2steam"
         developer_markers = ["/home/jesus", "C:\\", "D:\\"]
 
         violations = []
@@ -103,18 +103,14 @@ class TestSteamOSCompatibility(unittest.TestCase):
             }
         }
         """
-        with tempfile.NamedTemporaryFile("w", suffix=".vdf", delete=False) as f:
-            f.write(mock_vdf_content)
-            tmp_path = f.name
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_path = str(Path(tmp_dir) / "loginusers.vdf")
+            Path(tmp_path).write_text(mock_vdf_content, encoding="utf-8")
 
-        try:
             with patch("nosteam2steam.config.LOGINUSERS_PATHS", [tmp_path]):
                 current_user = get_current_user()
                 # 76561198012345678 - 76561197960265728 = 52079950
                 self.assertEqual(current_user, "52079950")
-        finally:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
 
     def test_microsd_path_handling(self):
         """Verify handling of typical Steam Deck MicroSD mount points."""
@@ -165,7 +161,7 @@ class TestSteamOSCompatibility(unittest.TestCase):
 
     def test_gamemode_detection(self):
         """Verify that is_steamdeck_gamemode correctly flags gamescope sessions."""
-        from nosteam2steam.utils import is_steamdeck_gamemode
+        from nosteam2steam.steam.environment import is_steamdeck_gamemode
 
         with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "gamescope"}):
             self.assertTrue(is_steamdeck_gamemode())

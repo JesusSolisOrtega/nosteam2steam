@@ -154,7 +154,7 @@ class TestIconExtractor(unittest.TestCase):
                 resolutions = []
                 for i in range(count):
                     entry = data[6 + i * 16 : 6 + (i + 1) * 16]
-                    w, h, _, planes, bpp, sz, offset = struct.unpack("<BBBxHHII", entry)
+                    w, h, _, _planes, bpp, _sz, _offset = struct.unpack("<BBBxHHII", entry)
                     w = 256 if w == 0 else w
                     h = 256 if h == 0 else h
                     resolutions.append((w, h, bpp))

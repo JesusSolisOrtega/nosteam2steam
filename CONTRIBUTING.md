@@ -1,27 +1,21 @@
 # Contributing to NoSteam2Steam
 
-### Project Maintenance Notice
-> [!NOTE]
-> **NoSteam2Steam is a personal hobby project maintained on an irregular, as-time-permits basis.**
-> 
-> There is no full-time supervision, active commercial support, or guaranteed response time for issues and pull requests. Features and fixes are developed primarily around the author's own use cases on SteamOS and Linux.
-> 
-> You are entirely welcome to fork the repository and adapt it to your own workflow under the terms of the license.
+Thank you for your interest in contributing to **NoSteam2Steam**. This project is an open-source utility built with rigorous software engineering principles, high test coverage, and strict static analysis standards.
+
+Contributions that improve stability, add hardware/distribution support, or enhance game and save identification are welcome.
 
 ---
 
-## Guidelines for Contributions
+## Engineering Guidelines & Invariants
 
-If you choose to submit a bug fix or improvement, please keep the following practical guidelines in mind so the contribution can be evaluated easily without requiring extensive back-and-forth:
+To maintain production stability across diverse Linux environments (SteamOS, Arch, Fedora, Debian, Ubuntu, openSUSE), all contributions must adhere to the following architectural guidelines:
 
-1. **Self-Contained Changes:** Ensure your changes solve a specific issue without introducing regressions in existing workflows.
-2. **No Hardcoded Absolute Paths:** Use dynamic path resolution (e.g., `Path.home()`, Steam base directories). Never commit paths specific to your local machine (e.g., `/home/username`).
-3. **Preserve UI Decoupling:** Business logic (scanning, backup archiving, shortcut manipulation) should remain separate from interface code. Dialogs should route through `nosteam2steam.ui` rather than direct system calls.
-4. **Verify Existing Tests:** Before submitting a pull request, run the test suite to ensure existing functionality remains intact:
-   ```bash
-   pytest
-   ```
-   All tests run in headless mode and should pass without requiring an active graphical desktop.
+1. **Canonical `src/` Layout:** All package code resides in `src/nosteam2steam/`. Imports must strictly reference `nosteam2steam.*` without relative imports that bypass package boundaries.
+2. **Strict UI / Engine Decoupling:** Business logic (filesystem discovery, archive creation, binary VDF manipulation, storage auditing) must remain fully decoupled from user interface code. Graphical dialogs and prompts must be routed exclusively through `nosteam2steam.ui` or `nosteam2steam.dialogs`. All core subsystems must run in headless mode.
+3. **No Hardcoded Absolute Paths:** Dynamic path resolution is required throughout (e.g., `Path.home()`, `get_steam_root()`, `get_desktop_dir()`). Never commit developer-specific paths (e.g., `/home/username`) or assume fixed drive mount letters.
+4. **Data Persistence & ACID Transactions:** Any modifications to persistent state must use `UserStateDatabase` with SQLite transactions, or `nosteam2steam.atomic.atomic_write` for configuration files. Never write non-atomic intermediate state to active configuration paths.
+5. **Hermetic Test Cleanliness:** Tests must use `tempfile.TemporaryDirectory()` contexts. Never use `NamedTemporaryFile(delete=False)` without cleanup or leave orphan test files in `/tmp`.
+6. **Universal Internationalization (i18n):** All user-facing strings must be wrapped in `_("...")` from `nosteam2steam.i18n`. When introducing new strings, ensure they are registered across locale files without breaking key parity.
 
 ---
 
@@ -36,17 +30,39 @@ cd NoSteam2Steam
 python3 -m venv .venv
 source .venv/bin/activate
 
-# Install dependencies in editable mode
+# Install package in editable mode with development dependencies
 pip install -e ".[dev]"
-
-# Run tests and linter
-pytest
-ruff check nosteam2steam tests
 ```
+
+---
+
+## Verification & Quality Gates
+
+Before submitting a Pull Request, verify that all quality gates pass locally:
+
+```bash
+# 1. Run full test suite (Unit, Hypothesis property-based, and E2E)
+pytest
+
+# 2. Verify static linting rules
+ruff check src tests
+
+# 3. Enforce complexity invariants (Cyclomatic Complexity <= 10, Arity <= 5)
+ruff check --select C901,PLR0913 src tests
+
+# 4. Strict static type analysis
+mypy src tests
+pyright src tests
+```
+
+Pull Requests must achieve:
+- **100% test pass rate** with 0 regressions.
+- **0 errors or warnings** in `mypy` and `pyright`.
+- **0 complexity violations** ($CC \le 10$, $\text{args} \le 5$).
 
 ---
 
 ## Submitting Pull Requests
 
-- Keep descriptions straightforward: explain what was broken, how your change fixes it, and what platform/hardware you tested on (e.g., Steam Deck LCD/OLED, desktop Linux distribution).
-- Please understand that review and merge times may vary depending on availability.
+- Provide a concise description detailing what problem is solved, what subsystem was modified, and which platforms or hardware you validated against (e.g., Steam Deck LCD/OLED, desktop Arch/Fedora).
+- For new features, include corresponding unit or property-based tests in `tests/`.

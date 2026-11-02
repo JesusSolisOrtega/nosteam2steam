@@ -3,6 +3,7 @@
 import unittest
 import tempfile
 import os
+from pathlib import Path
 
 from nosteam2steam.steam.shortcuts import (
     load_shortcuts,
@@ -57,19 +58,14 @@ class TestShortcuts(unittest.TestCase):
         }
 
     def test_binary_vdf_roundtrip(self):
-        with tempfile.NamedTemporaryFile(suffix=".vdf", delete=False) as f:
-            temp_path = f.name
-
-        try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = str(Path(tmp_dir) / "shortcuts.vdf")
             save_shortcuts(temp_path, self.sample_shortcuts)
             loaded = load_shortcuts(temp_path)
 
             self.assertEqual(len(loaded), 2)
             self.assertEqual(loaded["0"]["appname"], "Zelda")
             self.assertEqual(loaded["1"]["appname"], "Apex")
-        finally:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
 
     def test_reindex_shortcuts_alphabetically(self):
         reindexed = reindex_shortcuts_alphabetically(self.sample_shortcuts)
@@ -83,10 +79,8 @@ class TestShortcuts(unittest.TestCase):
         self.assertEqual(next_int_idx, 2)
 
     def test_game_exists(self):
-        with tempfile.NamedTemporaryFile(suffix=".vdf", delete=False) as f:
-            temp_path = f.name
-
-        try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = str(Path(tmp_dir) / "shortcuts.vdf")
             save_shortcuts(temp_path, self.sample_shortcuts)
 
             # Check existing game by Exe and AppName from file path
@@ -97,9 +91,86 @@ class TestShortcuts(unittest.TestCase):
             # Check directly from in-memory dictionary
             self.assertTrue(game_exists(self.sample_shortcuts, "/path/to/zelda.exe", "Zelda"))
             self.assertFalse(game_exists(self.sample_shortcuts, "/path/to/other.exe", "Other"))
-        finally:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
+
+    def test_process_user_selected_games_trigger(self):
+        import json
+        from nosteam2steam.steam.shortcuts import process_user_selected_games
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = str(Path(tmp_dir) / "games.json")
+            sample_data = {
+                "Game1": {
+                    "name": "Game 1",
+                    "user_selected": True,
+                    "files": {},
+                    # Missing gbm_config
+                }
+            }
+            Path(temp_path).write_text(json.dumps(sample_data), encoding="utf-8")
+
+            with patch("nosteam2steam.identification.identifier.add_files_to_user_selected") as mock_add:
+                mock_add.return_value = {
+                    "Game1": {
+                        "name": "Game 1",
+                        "user_selected": True,
+                        "files": {},
+                        "gbm_config": {"original_name": "Game 1"},
+                    }
+                }
+                process_user_selected_games(temp_path)
+                mock_add.assert_called_once()
+
+    def test_process_user_selected_games_user_state_db(self):
+        from nosteam2steam.user_state import UserStateDatabase
+        from nosteam2steam.steam.shortcuts import process_user_selected_games, _add_games_to_steam
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = os.path.join(tmp_dir, "test_user_state.sqlite3")
+            db = UserStateDatabase(db_path=db_path, auto_migrate=False)
+            db.save_installed_games({
+                "CustomGame": {
+                    "name": "CustomGame",
+                    "exe_path": "/nonexistent/custom.exe",
+                    "user_selected": True,
+                    "files": {},
+                }
+            })
+
+            with patch("nosteam2steam.identification.identifier.add_files_to_user_selected") as mock_add, \
+                 patch("nosteam2steam.steam.shortcuts.get_current_user", return_value=None):
+                mock_add.return_value = {
+                    "CustomGame": {
+                        "name": "CustomGame",
+                        "exe_path": "/nonexistent/custom.exe",
+                        "user_selected": True,
+                        "files": {"<winAppData>/Custom": {}},
+                        "gbm_config": {"original_name": "CustomGame"},
+                    }
+                }
+                process_user_selected_games(db)
+                mock_add.assert_called_once()
+                updated_games = db.get_installed_games()
+                self.assertIn("<winAppData>/Custom", updated_games["CustomGame"]["files"])
+
+                res = _add_games_to_steam(db)
+                self.assertEqual(res, {"added": 0, "updated": 0, "total": 0})
+            db.close()
+
+    def test_preload_all_game_artwork(self):
+        from unittest.mock import patch
+        from nosteam2steam.steam.shortcuts import _preload_all_game_artwork
+
+        games = [
+            ("Game1", {"name": "Game 1", "exe_path": "/fake/game1.exe"}),
+            ("Game2", {"name": "Game 2", "exe_path": "/fake/game2.exe"}),
+        ]
+        with patch("nosteam2steam.steam.shortcuts.save_grid_images") as mock_save:
+            mock_save.return_value = {"header": "/path/header.jpg"}
+            updated = _preload_all_game_artwork(games, "/fake/config")
+            self.assertEqual(updated, 2)
+            self.assertEqual(mock_save.call_count, 2)
 
 
 if __name__ == "__main__":

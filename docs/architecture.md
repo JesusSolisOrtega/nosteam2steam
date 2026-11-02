@@ -814,8 +814,8 @@ The codebase enforces strict static verification invariants in CI/CD pipelines p
 | **`ruff PLR0913`** | Parameter Arity | $\text{Arity}(f) \le 5, \, \forall f$ | **0 violations** |
 | **`mypy`** | Static Type Checking | Zero type errors across 76 modules | **0 errors** |
 | **`pyright`** | Type Consistency & Nullability | Strict analysis of all package modules | **0 errors / 0 warnings** |
-| **`pytest`** | Automated Regression Suite | 100% test pass rate across 221 tests | **221 / 221 passed** |
-| **AST i18n Parser** | Translation Parity | Exact key parity across all 20 locales | **100% parity (226 keys)** |
+| **`pytest`** | Automated Regression Suite | 100% test pass rate across 224 tests | **224 / 224 passed** |
+| **AST i18n Parser** | Translation Parity | Exact key parity across all 20 locales | **100% parity (234 keys)** |
 
 ---
 

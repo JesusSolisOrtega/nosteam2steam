@@ -67,6 +67,49 @@ class TestConfig(unittest.TestCase):
         args = parse_arguments(["--clean-config"])
         self.assertTrue(args.clean_config)
 
+    def test_main_menu_dispatcher_and_exit(self):
+        from nosteam2steam.app import _get_menu_dispatcher, main
+
+        dispatcher = _get_menu_dispatcher(quiet=True)
+        self.assertEqual(len(dispatcher), 6)
+        for key in ["1", "2", "3", "4", "5", "6"]:
+            self.assertIn(key, dispatcher)
+
+        # Exiting main menu with "7" or None
+        with patch("nosteam2steam.ui.get_dialog_backend", return_value="zenity"), \
+             patch("nosteam2steam.app.show_main_menu", side_effect=["7"]):
+            main([])
+
+    def test_settings_menu_and_dispatch(self):
+        from nosteam2steam.dialogs import _dispatch_settings_option, show_settings_menu
+
+        with patch("nosteam2steam.dialogs.manage_sync_folders") as m1:
+            _dispatch_settings_option("1")
+            m1.assert_called_once()
+
+        with patch("nosteam2steam.desktop.manage_desktop_shortcut") as m2:
+            _dispatch_settings_option("2")
+            m2.assert_called_once()
+
+        with patch("nosteam2steam.services.manage_syncthing_service") as m3:
+            _dispatch_settings_option("3")
+            m3.assert_called_once()
+
+        with patch("nosteam2steam.i18n.select_language_dialog") as m4:
+            _dispatch_settings_option("4")
+            m4.assert_called_once()
+
+        with patch("nosteam2steam.dialogs.show_cleanup_dialog") as m5:
+            _dispatch_settings_option("5")
+            m5.assert_called_once()
+
+        # Exiting with "6" or None
+        with patch("nosteam2steam.ui.show_menu", side_effect=["6"]):
+            show_settings_menu()
+
+        with patch("nosteam2steam.ui.show_menu", side_effect=[None]):
+            show_settings_menu()
+
 
 if __name__ == "__main__":
     unittest.main()

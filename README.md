@@ -105,27 +105,37 @@ When executed, NoSteam2Steam displays the main graphical menu with the following
 | :--- | :--- | :--- |
 | **1** | **Automatic Sync** | Full automated pipeline: discovers games, adds them to Steam with artwork, and synchronizes save backups. |
 | **2** | **Add Games to Steam Automatically** | Runs the identification and Steam shortcut registration passes without performing save synchronization. |
-| **3** | **Game Saves Synchronization** | Opens the **Save Manager** submenu with backup synchronization, restoration, and storage audit operations. |
-| **4** | **Manually Add a Game to Steam** | Prompts you to browse for an executable, search metadata, and register a custom game entry. |
-| **5** | **Clean NoSteam2Steam Configuration** | Selective maintenance utility to clear configuration mappings, cached inventories, or downloaded artwork. |
-| **6** | **Enable / Disable Syncthing** | Toggles the background synchronization service for multi-device save replication. |
-| **7** | **Enable / Disable Desktop Shortcut** | Creates or removes the desktop and application menu `.desktop` launcher. |
-| **8** | **Change Synchronized Game Folders** | Adds or removes monitored directories where games and saves are discovered (defaults: `~/Games`, `~/Games/Heroic`). |
-| **9** | **Change Interface Language** | Selects and persists the interface language across 20 languages (English, Spanish, Galician, Basque, Valencian, German, French, Italian, Portuguese, Russian, Turkish, Korean, Arabic, Indonesian, Swahili, Hindi, Urdu, Simplified Chinese, and Japanese). |
-| **10** | **Exit** | Closes the application. |
+| **3** | **Manually Add a Game to Steam** | Prompts to browse candidate executables or select an unlinked binary to register a custom Steam shortcut. |
+| **4** | **Game Saves Manager** | Opens the **Save Manager** submenu for save backup synchronization, recovery, and snapshot rollbacks. |
+| **5** | **Storage & Disk Maintenance** | Opens the **Storage Management** submenu for disk audits, Proton prefix cleanup, and snapshot purging. |
+| **6** | **Settings and System Tools** | Opens configuration options: sync folders, desktop shortcuts, Syncthing service, language, and cache cleanup. |
+| **7** | **Exit** | Closes the application. |
 
-#### Save Manager Submenu (Option 3)
+#### Dedicated Submenus
 
-The Save Manager provides specialized storage and backup lifecycle operations:
+##### Save Manager (Option 4)
+Dedicated to save game lifecycle operations:
+1. **Synchronize Saves:** Evaluates timestamps and SHA-256 hashes to synchronize local save files with the backup repository.
+2. **Restore Lost Saves:** Discovers save files across unindexed or historical Proton prefixes and restores them.
+3. **Rollback Backup to Previous Snapshot:** Reverts a game's backup archive to its prior `.bak` snapshot.
+4. **Select Backup Directory:** Configures custom or default backup repository paths.
+5. **Back:** Returns to the main menu.
 
-1. **Synchronize Saves:** Evaluates timestamps and SHA-256 hashes to synchronize local save files with the backup folder.
-2. **Restore Lost Saves:** Scans for historical or unlinked game backups and restores them into their corresponding Proton prefixes.
-3. **Storage Metrics and Audit:** Generates an interactive audit displaying backup disk usage, snapshot sizes, and Proton prefix footprints.
-4. **Inspect & Clean Orphan Proton Prefixes:** Identifies abandoned Wine/Proton prefixes unreferenced by Steam shortcuts or active accounts, allowing safe space reclamation.
-5. **Purge Verified Snapshots (.bak):** Tests primary `.7z` CRC32 integrity and deletes redundant `.bak` rotation files.
-6. **Select Backup Directory:** Changes the active backup repository path.
-7. **Rollback Backup to Previous Snapshot:** Reverts a game's backup archive to its prior `.bak` snapshot in case of unwanted changes.
-8. **Exit:** Returns to the main menu.
+##### Storage & Disk Maintenance (Option 5)
+Dedicated to disk space optimization and Proton container hygiene:
+1. **Storage Metrics and Audit:** Generates an interactive visual report of backup storage and Proton prefix disk usage across all drives.
+2. **Inspect & Clean Orphan Proton Prefixes:** Scans for abandoned Wine/Proton prefixes unreferenced by Steam shortcuts or active accounts, reclaiming disk space safely with 7-layer verification.
+3. **Purge Verified Snapshots (.bak):** Tests primary `.7z` CRC32 integrity and deletes redundant `.bak` rotation files.
+4. **Back:** Returns to the main menu.
+
+##### Settings and System Tools (Option 6)
+Dedicated to application environment configuration:
+1. **Change Synchronized Game Folders:** Adds or removes monitored directories where games are discovered.
+2. **Enable / Disable Desktop Shortcut:** Toggles desktop and application menu `.desktop` entries.
+3. **Enable / Disable Syncthing:** Toggles the background systemd user service for multi-device save replication.
+4. **Change Interface Language:** Selects and persists the interface language across 20 supported languages.
+5. **Clean Configuration & Caches:** Selectively clears application databases, candidate queues, or downloaded grid artwork.
+6. **Back:** Returns to the main menu.
 
 ### Command-Line Interface (CLI / Headless Mode)
 
@@ -218,7 +228,7 @@ NoSteam2Steam is built adhering to strict software engineering standards, strong
 - **Heuristic Tree Pruning ($O(K)$ Bounds):** Bypasses massive static asset subtrees (`*_Data`, `Content/Paks`, `shaders`), reducing filesystem traversal cost from $O(N)$ engine assets to $O(K)$ candidate binaries (eliminating $>99\%$ of inode lookups on slow storage).
 - **Cryptographic Archive Verification:** Uses `py7zr` CRC32 block testing to mathematically verify primary archive integrity prior to purging rotation snapshots.
 - **Automated Verification Matrix:**
-  - **100% Test Pass Rate (221 Tests):** Combines unit tests, property-based tests, and end-to-end integration pipelines running in ~13 seconds.
+  - **100% Test Pass Rate (224 Tests):** Combines unit tests, property-based tests, and end-to-end integration pipelines running in ~13 seconds.
   - **Property-Based Testing (Hypothesis):** Validates arithmetic invariants ($0 \le n \le 10^{18}$ byte conversions, CRC32 transformations, and serialization round-trips).
   - **Mock-Free E2E Pipeline:** Exercises real filesystem lifecycles (discovery $\rightarrow$ binary VDF serialization $\rightarrow$ save synchronization $\rightarrow$ storage reclamation).
   - **Static Analysis Parity:** Zero errors and zero warnings across `ruff`, `mypy` (76 modules), and `pyright`.

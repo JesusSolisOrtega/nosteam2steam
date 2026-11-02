@@ -224,5 +224,13 @@
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">ADVERTENCIA CRÍTICA:</span>\nLa eliminación de prefijos de Proton liberará espacio en disco pero destruirá permanentemente\nlas configuraciones internas de Wine, dependencias y partidas no sincronizadas.\n\n• Prefijos huérfanos detectados: {count}\n• Espacio total recuperable en disco: {space}\n\nSeleccione una acción:",
   "{game} has been successfully registered in NoSteam2Steam.": "{game} se ha registrado con éxito en NoSteam2Steam.",
   "Do you wish to add {game} to the Steam library now?": "¿Desea añadir {game} a la biblioteca de Steam ahora?",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nSe recomienda reiniciar."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nSe recomienda reiniciar.",
+  "Game saves manager": "Gestor de partidas guardadas",
+  "Storage & disk maintenance": "Gestión de almacenamiento y mantenimiento de disco",
+  "Settings and system tools": "Ajustes y herramientas del sistema",
+  "Clean NoSteam2Steam configuration & caches": "Limpiar configuración y cachés de NoSteam2Steam",
+  "Storage Management": "Gestión de almacenamiento",
+  "Select a storage maintenance task:": "Seleccione una tarea de mantenimiento de almacenamiento:",
+  "Settings and System Tools": "Ajustes y herramientas del sistema",
+  "Select a configuration or maintenance option:": "Seleccione una opción de configuración o mantenimiento:"
 }

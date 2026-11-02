@@ -339,4 +339,28 @@ def test_interactive_purge_baks_flow(tmp_path: Path):
         mock_info.assert_called_once()
 
 
+def test_show_storage_menu_options_and_exit():
+    from nosteam2steam.storage.menu import _dispatch_storage_option, show_storage_menu
+
+    with patch("nosteam2steam.storage.menu.interactive_storage_audit") as m1:
+        _dispatch_storage_option("1")
+        m1.assert_called_once()
+
+    with patch("nosteam2steam.storage.menu.interactive_orphan_inspector") as m2:
+        _dispatch_storage_option("2")
+        m2.assert_called_once()
+
+    with patch("nosteam2steam.storage.menu.interactive_purge_baks") as m3:
+        _dispatch_storage_option("3")
+        m3.assert_called_once()
+
+    # Exiting with "4" or None
+    with patch("nosteam2steam.ui.show_menu", side_effect=["4"]):
+        show_storage_menu()
+
+    with patch("nosteam2steam.ui.show_menu", side_effect=[None]):
+        show_storage_menu()
+
+
+
 

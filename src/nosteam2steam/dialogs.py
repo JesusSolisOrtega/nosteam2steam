@@ -118,24 +118,18 @@ def show_cleanup_dialog() -> bool:
             ("3", _("Delete detected games configuration (does not delete games)")),
             ("4", _("Delete save games configuration (does not delete saves)")),
             ("5", _("Delete game images")),
-            ("6", _("Inspect and clean orphan Proton prefixes")),
+            ("6", _("Back")),
         ]
         selection = ui.show_menu(
             title=_("Cleanup Options"),
             text=_("Select items to delete:"),
             menu_items=cleanup_options,
             width=520,
-            height=380,
+            height=360,
         )
 
-        if not selection:
+        if not selection or selection == "6":
             return False
-
-        if selection == "6":
-            from nosteam2steam.storage import interactive_orphan_inspector
-
-            interactive_orphan_inspector()
-            return True
 
         if not ui.ask_question(
             title=_("Confirm Action"),
@@ -155,6 +149,48 @@ def show_cleanup_dialog() -> bool:
     except Exception as e:
         ui.show_error(title=_("Error"), text=_("An unexpected error occurred: {error}", error=str(e)), width=300)
         return False
+
+
+def _dispatch_settings_option(choice: str) -> None:
+    if choice == "1":
+        manage_sync_folders()
+    elif choice == "2":
+        from nosteam2steam.desktop import manage_desktop_shortcut
+
+        manage_desktop_shortcut()
+    elif choice == "3":
+        from nosteam2steam.services import manage_syncthing_service
+
+        manage_syncthing_service()
+    elif choice == "4":
+        from nosteam2steam.i18n import select_language_dialog
+
+        select_language_dialog()
+    elif choice == "5":
+        show_cleanup_dialog()
+
+
+def show_settings_menu() -> None:
+    """Interactive GUI controller for application configuration, tools, and system services."""
+    while True:
+        menu_items = [
+            ("1", _("Change synchronized game folders")),
+            ("2", _("Enable/disable Desktop shortcut")),
+            ("3", _("Enable/disable Syncthing")),
+            ("4", _("Change interface language")),
+            ("5", _("Clean NoSteam2Steam configuration & caches")),
+            ("6", _("Back")),
+        ]
+        choice = ui.show_menu(
+            title=_("Settings and System Tools"),
+            text=_("Select a configuration or maintenance option:"),
+            menu_items=menu_items,
+            width=560,
+            height=360,
+        )
+        if not choice or choice == "6":
+            break
+        _dispatch_settings_option(choice)
 
 
 def manage_sync_folders() -> List[str]:

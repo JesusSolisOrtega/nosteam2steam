@@ -224,5 +224,13 @@
   "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}": "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}",
   "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?": "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?",
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nInapendekezwa kuanzisha upya."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nInapendekezwa kuanzisha upya.",
+  "Game saves manager": "Meneja wa Michoro ya Mchezo",
+  "Storage & disk maintenance": "Usimamizi wa Hifadhi na Utunzaji wa Diski",
+  "Settings and system tools": "Mipangilio na Zana za Mfumo",
+  "Clean NoSteam2Steam configuration & caches": "Futa Mipangilio na Akiba ya NoSteam2Steam",
+  "Storage Management": "Usimamizi wa Hifadhi",
+  "Select a storage maintenance task:": "Chagua kazi ya utunzaji wa hifadhi:",
+  "Settings and System Tools": "Mipangilio na Zana za Mfumo",
+  "Select a configuration or maintenance option:": "Chagua chaguo la usanidi au utunzaji:"
 }

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.1] - 2026-11-02
+
+### Changed
+- **Domain-Driven Menu & Dialog Reorganization:** Restructured the main menu from a flat 10-item list into a cohesive 7-option hierarchy. Promoted Storage & Disk Maintenance into an independent top-level domain (`nosteam2steam.storage.menu`), isolated Save Manager operations strictly to save game lifecycles, and encapsulated system configuration into a dedicated Settings & Tools submenu.
+- **Save Manager Decoupling:** Removed extraneous storage and prefix reclamation entries from `show_sync_options_dialog()`, restricting the dialog solely to save synchronization, lost save recovery, snapshot rollback, and backup directory selection.
+- **Cache Cleanup Isolation:** Removed orphan Proton prefix deletion from `show_cleanup_dialog()`, confining it to local application configurations, image caches, and state tables.
+- **Universal Localization Parity (i18n):** Achieved 100% key parity across all 20 language catalogs (234 canonical keys), translating all newly introduced menu headers and descriptions.
+- **Test Suite Expansion:** Expanded test suite to 224 automated tests with hermetic test environment fixtures, maintaining 100% pass rate.
+
+---
+
 ## [2.0.0] - 2026-11-02
 
 ### Added

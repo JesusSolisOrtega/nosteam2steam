@@ -32,4 +32,7 @@ __all__ = [
     "interactive_storage_audit",
     "purge_verified_baks",
     "verify_archive_integrity",
+    "show_storage_menu",
 ]
+
+from nosteam2steam.storage.menu import show_storage_menu  # noqa: E402

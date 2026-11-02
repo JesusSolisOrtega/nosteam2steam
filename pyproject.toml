@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nosteam2steam"
-version = "2.0.0"
+version = "2.0.1"
 description = "Non-Steam games manager and save game synchronization tool for Steam Deck and Linux"
 authors = [
     { name = "Jesús Solís Ortega" }

@@ -224,5 +224,13 @@
   "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}": "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}",
   "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?": "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?",
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended.",
+  "Game saves manager": "게임 세이브 관리자",
+  "Storage & disk maintenance": "저장 공간 관리 및 디스크 유지 관리",
+  "Settings and system tools": "설정 및 시스템 도구",
+  "Clean NoSteam2Steam configuration & caches": "NoSteam2Steam 설정 및 캐시 삭제",
+  "Storage Management": "저장 공간 관리",
+  "Select a storage maintenance task:": "저장 공간 유지 관리 작업을 선택하세요:",
+  "Settings and System Tools": "설정 및 시스템 도구",
+  "Select a configuration or maintenance option:": "구성 또는 유지 관리 옵션을 선택하세요:"
 }

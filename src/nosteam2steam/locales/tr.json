@@ -224,5 +224,13 @@
   "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}": "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}",
   "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?": "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?",
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nYeniden başlatma önerilir."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nYeniden başlatma önerilir.",
+  "Game saves manager": "Oyun Kayıt Yöneticisi",
+  "Storage & disk maintenance": "Depolama Yönetimi ve Disk Bakımı",
+  "Settings and system tools": "Ayarlar ve Sistem Araçları",
+  "Clean NoSteam2Steam configuration & caches": "NoSteam2Steam Yapılandırmasını ve Önbellekleri Temizle",
+  "Storage Management": "Depolama Yönetimi",
+  "Select a storage maintenance task:": "Bir depolama bakım görevi seçin:",
+  "Settings and System Tools": "Ayarlar ve Sistem Araçları",
+  "Select a configuration or maintenance option:": "Bir yapılandırma veya bakım seçeneği seçin:"
 }

@@ -22,14 +22,14 @@ if missing_deps:
     sys.exit(1)
 
 from nosteam2steam import ui
-from nosteam2steam.i18n import _, select_language_dialog, set_language
+from nosteam2steam.i18n import _, set_language
 from nosteam2steam.steam import shortcuts
 from nosteam2steam.backup import manager as backup_manager, run_sync
-from nosteam2steam.desktop import install_desktop_entry, manage_desktop_shortcut, uninstall_desktop_entry
+from nosteam2steam.desktop import install_desktop_entry, uninstall_desktop_entry
 from nosteam2steam.identification import manual_adder
 from nosteam2steam.identification import data_manager
-from nosteam2steam.dialogs import manage_sync_folders, show_cleanup_dialog
-from nosteam2steam.services import manage_syncthing_service
+from nosteam2steam.dialogs import show_settings_menu
+from nosteam2steam.storage import show_storage_menu
 
 logger = logging.getLogger(__name__)
 
@@ -122,21 +122,18 @@ def show_main_menu() -> Optional[str]:
     menu_items = [
         ("1", _("Automatic sync (add games and sync saves)")),
         ("2", _("Add games to Steam automatically")),
-        ("3", _("Game saves synchronization")),
-        ("4", _("Manually add a game to Steam")),
-        ("5", _("Clean NoSteam2Steam configuration")),
-        ("6", _("Enable/disable Syncthing")),
-        ("7", _("Enable/disable Desktop shortcut")),
-        ("8", _("Change synchronized game folders")),
-        ("9", _("Change interface language")),
-        ("10", _("Exit")),
+        ("3", _("Manually add a game to Steam")),
+        ("4", _("Game saves manager")),
+        ("5", _("Storage & disk maintenance")),
+        ("6", _("Settings and system tools")),
+        ("7", _("Exit")),
     ]
     return ui.show_menu(
         title=_("NoSteam2Steam - Non-Steam Games Management"),
         text=_('Select an option:\n<span foreground="red">Note: Steam needs restart after adding games</span>'),
         menu_items=menu_items,
         width=650,
-        height=460,
+        height=380,
     )
 
 
@@ -339,24 +336,14 @@ def _handle_menu_add_games(quiet: bool = False) -> None:
         )
 
 
-def _handle_menu_action(action_func: Callable[[], Any], error_msg: str) -> None:
-    try:
-        action_func()
-    except Exception as e:
-        logger.error(f"{error_msg}: {e}")
-
-
 def _get_menu_dispatcher(quiet: bool = False) -> Dict[str, Callable[[], Any]]:
     return {
         "1": lambda: _handle_menu_auto_sync(quiet),
         "2": lambda: _handle_menu_add_games(quiet),
-        "3": backup_manager.main,
-        "4": manual_adder.manual_add_game,
-        "5": lambda: _handle_menu_action(show_cleanup_dialog, "Error cleaning configuration"),
-        "6": lambda: _handle_menu_action(manage_syncthing_service, "Error managing Syncthing service"),
-        "7": lambda: _handle_menu_action(manage_desktop_shortcut, "Error managing desktop shortcut"),
-        "8": lambda: _handle_menu_action(manage_sync_folders, "Error managing sync folders"),
-        "9": select_language_dialog,
+        "3": manual_adder.manual_add_game,
+        "4": backup_manager.main,
+        "5": show_storage_menu,
+        "6": show_settings_menu,
     }
 
 
@@ -382,7 +369,7 @@ def main(argv=None):
     while True:
         option = show_main_menu()
 
-        if not option or option == "10":
+        if not option or option == "7":
             break
 
         handler = dispatcher.get(option)

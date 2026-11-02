@@ -44,3 +44,14 @@ def prevent_zenity_gui_in_tests():
 
     with patch("subprocess.run", side_effect=safe_run), patch("subprocess.Popen", side_effect=safe_popen):
         yield
+
+
+@pytest.fixture(autouse=True)
+def enforce_english_locale_in_tests():
+    """Guarantees tests execute with default English language regardless of host state."""
+    from nosteam2steam import i18n
+
+    orig_lang = i18n._current_language
+    i18n.set_language("en", persist=False)
+    yield
+    i18n._current_language = orig_lang

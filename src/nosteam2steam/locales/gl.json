@@ -224,5 +224,13 @@
   "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}": "Successfully purged {count} snapshot file(s).\nTotal disk space reclaimed: {space}",
   "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?": "The audit detected {count} rollback snapshot(s) (.bak) occupying {space}.\n\nWould you like to verify archive integrity and purge redundant snapshots to reclaim disk space?",
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended.",
+  "Game saves manager": "Xestor de partidas gardadas",
+  "Storage & disk maintenance": "Xestión de almacenamento e mantemento de disco",
+  "Settings and system tools": "Axustes e ferramentas do sistema",
+  "Clean NoSteam2Steam configuration & caches": "Limpar configuración e cachés de NoSteam2Steam",
+  "Storage Management": "Xestión de almacenamento",
+  "Select a storage maintenance task:": "Seleccione unha tarefa de mantemento de almacenamento:",
+  "Settings and System Tools": "Axustes e ferramentas do sistema",
+  "Select a configuration or maintenance option:": "Seleccione unha opción de configuración ou mantemento:"
 }

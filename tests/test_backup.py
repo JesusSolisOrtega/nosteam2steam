@@ -659,31 +659,19 @@ class TestBackup(unittest.TestCase):
             _dispatch_sync_option("2")
             m2.assert_called_once()
 
-        with patch("nosteam2steam.storage.interactive_storage_audit") as m3:
+        with patch("nosteam2steam.backup.manager.handle_rollback_dialog") as m3:
             _dispatch_sync_option("3")
             m3.assert_called_once()
 
-        with patch("nosteam2steam.storage.interactive_orphan_inspector") as m4:
+        with patch("nosteam2steam.backup.manager.select_backup_directory") as m4:
             _dispatch_sync_option("4")
             m4.assert_called_once()
-
-        with patch("nosteam2steam.storage.interactive_purge_baks") as m5:
-            _dispatch_sync_option("5")
-            m5.assert_called_once()
-
-        with patch("nosteam2steam.backup.manager.select_backup_directory") as m6:
-            _dispatch_sync_option("6")
-            m6.assert_called_once()
-
-        with patch("nosteam2steam.backup.manager.handle_rollback_dialog") as m7:
-            _dispatch_sync_option("7")
-            m7.assert_called_once()
 
     def test_show_sync_options_dialog_exit(self):
         from nosteam2steam.backup.manager import show_sync_options_dialog
 
-        # Selecting "8" should exit the loop immediately
-        with patch("nosteam2steam.ui.show_menu", side_effect=["8"]):
+        # Selecting "5" should exit the loop immediately
+        with patch("nosteam2steam.ui.show_menu", side_effect=["5"]):
             show_sync_options_dialog()
 
         # Selecting None (cancel) should exit the loop immediately

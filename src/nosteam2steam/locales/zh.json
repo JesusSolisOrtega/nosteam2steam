@@ -224,5 +224,13 @@
   "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:": "<span foreground=\"red\" weight=\"bold\">CRITICAL WARNING:</span>\nRemoving Proton prefixes will free disk space but permanently delete all internal\nWine configurations, runtime dependencies, and any unsynchronized save data.\n\n• Detected orphan prefixes: {count}\n• Total reclaimable disk space: {space}\n\nSelect an action:",
   "{game} has been successfully registered in NoSteam2Steam.": "{game} has been successfully registered in NoSteam2Steam.",
   "Do you wish to add {game} to the Steam library now?": "Do you wish to add {game} to the Steam library now?",
-  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended."
+  "{service} ({name}) {action}.\nReboot recommended.": "{service} ({name}) {action}.\nReboot recommended.",
+  "Game saves manager": "存档管理器",
+  "Storage & disk maintenance": "存储管理与磁盘维护",
+  "Settings and system tools": "设置与系统工具",
+  "Clean NoSteam2Steam configuration & caches": "清理 NoSteam2Steam 配置与缓存",
+  "Storage Management": "存储管理",
+  "Select a storage maintenance task:": "选择存储维护任务：",
+  "Settings and System Tools": "设置与系统工具",
+  "Select a configuration or maintenance option:": "选择配置或维护选项："
 }

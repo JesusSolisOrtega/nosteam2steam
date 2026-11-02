@@ -220,21 +220,9 @@ def _dispatch_sync_option(option: str) -> None:
     elif option == "2":
         handle_lost_saves_dialog()
     elif option == "3":
-        from nosteam2steam.storage import interactive_storage_audit
-
-        interactive_storage_audit()
-    elif option == "4":
-        from nosteam2steam.storage import interactive_orphan_inspector
-
-        interactive_orphan_inspector()
-    elif option == "5":
-        from nosteam2steam.storage import interactive_purge_baks
-
-        interactive_purge_baks()
-    elif option == "6":
-        select_backup_directory()
-    elif option == "7":
         handle_rollback_dialog()
+    elif option == "4":
+        select_backup_directory()
 
 
 def show_sync_options_dialog():
@@ -243,12 +231,9 @@ def show_sync_options_dialog():
             menu_items = [
                 ("1", _("Synchronize Saves")),
                 ("2", _("Restore Lost Saves")),
-                ("3", _("Storage Metrics and Audit")),
-                ("4", _("Inspect & Clean Orphan Proton Prefixes")),
-                ("5", _("Purge Verified Snapshots (.bak)")),
-                ("6", _("Select backup directory")),
-                ("7", _("Rollback backup to previous snapshot (.bak)")),
-                ("8", _("Exit")),
+                ("3", _("Rollback backup to previous snapshot (.bak)")),
+                ("4", _("Select backup directory")),
+                ("5", _("Back")),
             ]
 
             option = ui.show_menu(
@@ -256,10 +241,10 @@ def show_sync_options_dialog():
                 text=_("Select an option:"),
                 menu_items=menu_items,
                 width=540,
-                height=400,
+                height=320,
             )
 
-            if not option or option == "8":
+            if not option or option == "5":
                 break
 
             _dispatch_sync_option(option)

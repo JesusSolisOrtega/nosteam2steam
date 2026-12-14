@@ -55,13 +55,21 @@ def get_language_file() -> str:
     return LANGUAGE_FILE
 
 
+_LANGUAGE_ALIASES = {
+    **{alias: "ca" for alias in ("val", "valencia", "valencian", "valenciano", "valencià")},
+    **{alias: "ur" for alias in ("pak", "pakistan", "pakistani", "urdu")},
+}
+
+
+def canonical_language_code(lang_code: str) -> str:
+    """Normalizes a language code, mapping aliases (Valencian -> ca, Urdu/Pakistan -> ur)."""
+    code = lang_code.strip().lower()
+    return _LANGUAGE_ALIASES.get(code, code)
+
+
 def get_locale_file_path(lang_code: str) -> Optional[Path]:
     """Resolves the filesystem path for a specific language's JSON catalog."""
-    code = lang_code.strip().lower()
-    if code in ("val", "valencia", "valencian", "valenciano", "valencià"):
-        code = "ca"
-    elif code in ("pakistan", "pakistani", "urdu"):
-        code = "ur"
+    code = canonical_language_code(lang_code)
 
     # Check within package directory
     pkg_locale = Path(__file__).resolve().parent / "locales" / f"{code}.json"
@@ -83,7 +91,7 @@ def load_locale_catalog(lang_code: str) -> Dict[str, str]:
     Loads and caches the translation dictionary for the specified language code.
     Returns an empty dictionary for the default English locale or if file is missing.
     """
-    code = lang_code.strip().lower()
+    code = canonical_language_code(lang_code)
     if code == DEFAULT_LANGUAGE:
         return {}
 
@@ -180,13 +188,7 @@ def get_current_language() -> str:
 def set_language(lang_code: str, persist: bool = True) -> bool:
     """Sets the active runtime language and optionally persists the choice to disk."""
     global _current_language
-    code = lang_code.strip().lower()
-    if code in ("val", "valencia", "valencian", "valenciano", "valencià"):
-        code = "ca"
-    elif code in ("pakistan", "pakistani", "urdu"):
-        code = "ur"
-    elif code in ("pakistan", "pakistani", "urdu"):
-        code = "ur"
+    code = canonical_language_code(lang_code)
     if code not in SUPPORTED_LANGUAGES:
         logger.warning(f"Unsupported language code '{code}'. Reverting to '{DEFAULT_LANGUAGE}'.")
         code = DEFAULT_LANGUAGE

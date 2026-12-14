@@ -109,7 +109,7 @@ def install_desktop_entry(target_desktop: bool = True, target_menu: bool = True)
                 exec_path = f'"{launch_script.resolve()}"'
                 working_dir = str(repo_root)
             else:
-                entry_py = repo_root / "noSteam2Steam.py"
+                entry_py = repo_root / "nosteam2steam_launcher.py"
                 exec_path = f'"{sys.executable}" "{entry_py.resolve()}"'
                 working_dir = str(repo_root)
 

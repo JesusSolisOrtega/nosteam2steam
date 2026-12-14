@@ -67,7 +67,8 @@ if command -v rsync &> /dev/null; then
 else
     [ -d "src" ] && cp -r src "$INSTALL_DIR/" || cp -r nosteam2steam "$INSTALL_DIR/"
     cp -r assets "$INSTALL_DIR/"
-    cp noSteam2Steam.py "$INSTALL_DIR/"
+    rm -f "$INSTALL_DIR/noSteam2Steam.py"  # legacy entry point (< 2.0.2)
+    cp nosteam2steam_launcher.py "$INSTALL_DIR/"
     [ -f "requirements.txt" ] && cp requirements.txt "$INSTALL_DIR/"
     [ -f "pyproject.toml" ] && cp pyproject.toml "$INSTALL_DIR/"
 fi
@@ -120,7 +121,7 @@ else
     source "\$VENV_PATH/bin/activate"
 fi
 
-python "\$INSTALL_DIR/noSteam2Steam.py" "\$@" &>> "\$LOG_FILE"
+python "\$INSTALL_DIR/nosteam2steam_launcher.py" "\$@" &>> "\$LOG_FILE"
 
 deactivate
 EOL
@@ -156,5 +157,5 @@ echo "2. Launcher: $INSTALL_DIR/$LAUNCHER_SCRIPT"
 echo "3. Desktop shortcut created: $DESKTOP_FILE"
 echo "4. Application menu launcher created: $APP_MENU_FILE"
 
-chmod +x "$INSTALL_DIR/noSteam2Steam.py"
+chmod +x "$INSTALL_DIR/nosteam2steam_launcher.py"
 chmod +x "$INSTALL_DIR/launch.sh"

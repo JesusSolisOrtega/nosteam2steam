@@ -79,7 +79,7 @@ class TestDesktopIntegration(unittest.TestCase):
                 content = desktop_entry.read_text()
                 # Must reference the standalone binary directly without python script parameters
                 self.assertIn(f'Exec="{fake_bin}"', content)
-                self.assertNotIn("noSteam2Steam.py", content)
+                self.assertNotIn("nosteam2steam_launcher.py", content)
                 self.assertIn(f'Path={fake_bin.parent}', content)
 
     def test_get_desktop_dir_fallback_and_xdg(self):

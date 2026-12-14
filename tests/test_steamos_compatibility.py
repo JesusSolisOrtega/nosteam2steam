@@ -172,3 +172,49 @@ class TestSteamOSCompatibility(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCompatToolInternalNames(unittest.TestCase):
+    def test_official_proton_folder_names_map_to_internal_names(self):
+        from nosteam2steam.steam.compat import compat_tool_internal_name
+
+        cases = {
+            "Proton Experimental": "proton_experimental",
+            "Proton - Experimental": "proton_experimental",
+            "Proton Hotfix": "proton_hotfix",
+            "Proton 9.0 (Beta)": "proton_9",
+            "Proton 8.0": "proton_8",
+            "Proton 5.13": "proton_513",
+            "Proton 3.16": "proton_316",
+        }
+        for folder, expected in cases.items():
+            self.assertEqual(compat_tool_internal_name(folder), expected, folder)
+
+    def test_custom_tool_reads_compatibilitytool_vdf(self):
+        from nosteam2steam.steam.compat import compat_tool_internal_name
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tool = Path(tmp_dir) / "GE-Proton9-20"
+            tool.mkdir()
+            (tool / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools"\n{\n "compat_tools"\n {\n  "GE-Proton9-20-custom"\n  {\n   "install_path" "."\n  }\n }\n}\n',
+                encoding="utf-8",
+            )
+            with patch("nosteam2steam.steam.compat.PROTON_GE_DIRS", [tmp_dir]):
+                self.assertEqual(compat_tool_internal_name("GE-Proton9-20"), "GE-Proton9-20-custom")
+            self.assertEqual(compat_tool_internal_name(str(tool)), "GE-Proton9-20-custom")
+            self.assertEqual(compat_tool_internal_name("GE-Proton8-1"), "GE-Proton8-1")
+
+    def test_config_vdf_receives_internal_name(self):
+        import vdf
+
+        from nosteam2steam.steam import compat
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_vdf = Path(tmp_dir) / "config.vdf"
+            config_vdf.write_text('"InstallConfigStore"\n{\n}\n', encoding="utf-8")
+            with patch.object(compat, "CONFIG_VDF_PATH", str(config_vdf)):
+                compat.set_proton_compat_tools({"3000000000": "Proton 9.0 (Beta)"})
+            data = vdf.loads(config_vdf.read_text(encoding="utf-8"))
+            mapping = data["InstallConfigStore"]["Software"]["Valve"]["Steam"]["CompatToolMapping"]
+            self.assertEqual(mapping["3000000000"]["name"], "proton_9")

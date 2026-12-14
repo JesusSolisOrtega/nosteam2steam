@@ -38,7 +38,7 @@ def set_proton_compat_tools(mapping: Dict[str, str]) -> None:
 
         for short_appid, compat_tool in mapping.items():
             compat_mapping[str(short_appid)] = {
-                "name": compat_tool,
+                "name": compat_tool_internal_name(compat_tool),
                 "config": "",
                 "priority": "250",
             }
@@ -65,6 +65,62 @@ def _unique_dirs(dir_list: List[str]) -> List[str]:
                 seen.add(real)
                 result.append(d)
     return result
+
+
+_OFFICIAL_PROTON_RE = re.compile(r"^Proton(?:\s*-\s*|\s+)(\d+)(?:\.(\d+))?", re.IGNORECASE)
+
+
+def _ge_internal_name(tool_dir: str) -> Optional[str]:
+    """Reads the internal tool name declared in a custom tool's compatibilitytool.vdf."""
+    manifest = os.path.join(tool_dir, "compatibilitytool.vdf")
+    try:
+        with open(manifest, "r", encoding="utf-8") as f:
+            data = vdf.load(f)
+        tools = data.get("compatibilitytools", {}).get("compat_tools", {})
+        for name in tools:
+            return str(name)
+    except (OSError, SyntaxError, ValueError) as e:
+        logger.debug(f"Could not read {manifest}: {e}")
+    return None
+
+
+def compat_tool_internal_name(tool: str) -> str:
+    """Converts a compatibility tool directory name or path into the name Steam expects.
+
+    Steam's CompatToolMapping uses internal names, not folder names:
+    ``Proton Experimental`` -> ``proton_experimental``, ``Proton 9.0`` -> ``proton_9``,
+    ``Proton 5.13`` -> ``proton_513``, ``Proton Hotfix`` -> ``proton_hotfix``. Custom tools
+    (GE-Proton, etc.) declare their name in ``compatibilitytool.vdf``, which usually matches
+    the directory name.
+    """
+    if not tool:
+        return tool
+    if os.path.isabs(tool):
+        internal = _ge_internal_name(tool)
+        if internal:
+            return internal
+        tool = os.path.basename(tool.rstrip(os.sep))
+    else:
+        for base in _unique_dirs(list(PROTON_GE_DIRS)):
+            candidate = os.path.join(base, tool)
+            if os.path.isdir(candidate):
+                internal = _ge_internal_name(candidate)
+                if internal:
+                    return internal
+                break
+
+    lowered = tool.lower()
+    if lowered.startswith("proton") and "experimental" in lowered:
+        return "proton_experimental"
+    if lowered.startswith("proton") and "hotfix" in lowered:
+        return "proton_hotfix"
+    match = _OFFICIAL_PROTON_RE.match(tool)
+    if match:
+        major, minor = match.group(1), match.group(2)
+        if minor is None or int(minor) == 0:
+            return f"proton_{int(major)}"
+        return f"proton_{int(major)}{minor}"
+    return tool
 
 
 def get_latest_proton_ge(get_path: bool = False) -> Optional[str]:

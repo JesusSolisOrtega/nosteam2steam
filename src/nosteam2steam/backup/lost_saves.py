@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from nosteam2steam.backup.creator import verify_and_create_missing_backup
 from nosteam2steam.backup.inventory import generate_games_inventory, load_games_backup_inventory, load_games_mapping
 from nosteam2steam.config import DEFAULT_BACKUPS_PATH, ID_MAP_PATH, INVENTORY_FILE
-from nosteam2steam.utils import with_progress
+from nosteam2steam.ui import with_progress
 
 logger = logging.getLogger(__name__)
 

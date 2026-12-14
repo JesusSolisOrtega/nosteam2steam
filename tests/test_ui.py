@@ -1,12 +1,18 @@
 """Unit tests for the Zenity UI abstraction layer."""
 
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from nosteam2steam import ui
 
 
 class TestUI(unittest.TestCase):
+    def setUp(self):
+        ui.set_backend("zenity")
+
+    def tearDown(self):
+        ui.set_backend(None)
+
     @patch("subprocess.run")
     def test_show_info(self, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
@@ -177,12 +183,50 @@ class TestUI(unittest.TestCase):
     @patch.dict("os.environ", {"NOSTEAM2STEAM_DIALOG": "kdialog"})
     @patch("nosteam2steam.ui.is_kdialog_available", return_value=True)
     def test_get_dialog_backend_env_override(self, mock_kdialog):
+        ui.set_backend(None)
         self.assertEqual(ui.get_dialog_backend(), "kdialog")
 
     @patch.dict("os.environ", {"NOSTEAM2STEAM_UI_BACKEND": "none"})
     def test_get_dialog_backend_env_override_none(self):
+        ui.set_backend(None)
         self.assertEqual(ui.get_dialog_backend(), "none")
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestUIHardening(unittest.TestCase):
+    def tearDown(self):
+        ui.set_backend(None)
+
+    @patch("subprocess.run")
+    def test_zenity_text_is_escaped_unless_markup(self, mock_run):
+        ui.set_backend("zenity")
+        mock_run.return_value = MagicMock(returncode=0)
+        ui.show_info(title="T", text="Save <Slot> & Co")
+        self.assertIn("--text=Save &lt;Slot&gt; &amp; Co", mock_run.call_args[0][0])
+
+        ui.show_info(title="T", text="<b>bold</b>", markup=True)
+        self.assertIn("--text=<b>bold</b>", mock_run.call_args[0][0])
+
+    @patch("subprocess.run")
+    def test_kdialog_checklist_uses_separate_output(self, mock_run):
+        ui.set_backend("kdialog")
+        mock_run.return_value = MagicMock(returncode=0, stdout="a b\nc\n")
+        selected = ui.show_checklist(title="T", text="x", items=[("a b", True), ("c", False)])
+        self.assertIn("--separate-output", mock_run.call_args[0][0])
+        self.assertEqual(selected, ["a b", "c"])
+
+    @patch("subprocess.run")
+    def test_headless_backend_never_spawns_dialogs(self, mock_run):
+        ui.set_backend("none")
+        self.assertFalse(ui.is_interactive())
+        self.assertTrue(ui.ask_question(title="T", text="Q", default=True))
+        self.assertIsNone(ui.show_menu(title="T", text="x", menu_items=[("1", "One")]))
+        self.assertIsNone(ui.show_radiolist(title="T", text="x", items=[("a", "A", True)]))
+        ui.show_info(title="T", text="info")
+        mock_run.assert_not_called()
+
+    def test_escape(self):
+        self.assertEqual(ui.escape("<a & b>"), "&lt;a &amp; b&gt;")

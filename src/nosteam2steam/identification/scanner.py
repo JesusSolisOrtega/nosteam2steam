@@ -1,7 +1,6 @@
 """Filesystem scanner, directory cache, and directory tree exploration subsystem."""
 
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 from typing import Any, Dict, List, Optional, Set
@@ -35,15 +34,7 @@ class DirectoryCache:
     def get_directory_contents(self, path: str) -> Dict[str, List[str]]:
         norm = os.path.normcase(os.path.normpath(path))
         if norm not in self._cache:
-            try:
-                dirs: List[str] = []
-                files: List[str] = []
-                with os.scandir(norm) as it:
-                    for entry in it:
-                        (dirs if entry.is_dir() else files).append(entry.name)
-                self._cache[norm] = {"dirs": dirs, "files": files}
-            except (OSError, PermissionError):
-                self._cache[norm] = {"dirs": [], "files": []}
+            self._cache[norm] = _scan_raw_directory(norm)
         return self._cache[norm]
 
     def update_directory_contents(self, path: str, contents: Dict[str, List[str]]) -> None:
@@ -104,53 +95,33 @@ def process_root_folder(
                 or dir_lower in ASSET_DIRS
             ):
                 continue
-            dir_path = os.path.join(current_path, dir_name)
-            if os.path.islink(dir_path):
-                continue
-            stack.append((dir_path, depth + 1))
+            stack.append((os.path.join(current_path, dir_name), depth + 1))
 
     return {}
 
 
-def find_root_directory(
-    sync_folder: str,
-    yaml_index_by_install_dir: Dict[str, Any],
-    dir_cache: DirectoryCache,
-    excluded_folders: Optional[Set[str]] = None,
-) -> Dict[str, Any]:
-    """Scans all subfolders in sync_folder concurrently for install directory matches."""
-    excluded = excluded_folders or set()
-    matches: Dict[str, Any] = {}
-
-    try:
-        with ThreadPoolExecutor() as executor:
-            folders = [
-                (f, os.path.join(sync_folder, f))
-                for f in os.listdir(sync_folder)
-                if not f.startswith(".")
-                and f.lower() not in excluded
-                and os.path.isdir(os.path.join(sync_folder, f))
-            ]
-            futures = [
-                executor.submit(process_root_folder, p, f, yaml_index_by_install_dir, dir_cache) for f, p in folders
-            ]
-            for future in futures:
-                if result := future.result():
-                    matches.update(result)
-    except Exception as e:
-        logger.error(f"Error searching root directories: {e}")
-
-    return matches
-
-
 def _scan_raw_directory(path: str) -> Dict[str, List[str]]:
+    """Lists a directory in one ``scandir`` pass.
+
+    ``dirs`` holds real subdirectories only: symlinked directories are left out (they are
+    never traversed, which avoids loops and double counting) and the entry types come
+    from ``d_type``, so no extra ``stat``/``lstat`` call is needed per entry.
+    """
     dirs: List[str] = []
     files: List[str] = []
     try:
         with os.scandir(path) as it:
             for entry in it:
-                (dirs if entry.is_dir() else files).append(entry.name)
-    except (OSError, PermissionError):
+                try:
+                    if entry.is_dir(follow_symlinks=False):
+                        dirs.append(entry.name)
+                    elif entry.is_symlink() and entry.is_dir():
+                        continue
+                    else:
+                        files.append(entry.name)
+                except OSError:
+                    continue
+    except OSError:
         pass
     return {"dirs": dirs, "files": files}
 
@@ -204,8 +175,6 @@ def explore_directory_tree(
             if _is_prunable_dir(dir_name, ignored):
                 continue
             dir_path = os.path.join(current_path, dir_name)
-            if os.path.islink(dir_path):
-                continue
             results.append({"path": dir_path, "depth": depth + 1, "type": "directory"})
             queue.append((dir_path, depth + 1))
 
@@ -218,7 +187,6 @@ def explore_directory_tree(
 __all__ = [
     "DirectoryCache",
     "explore_directory_tree",
-    "find_root_directory",
     "generate_alternative_paths",
     "get_default_sync_folders",
     "get_sync_folders",

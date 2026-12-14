@@ -33,13 +33,30 @@ def run_identification() -> Dict[str, Any]:
     sync_folders = get_sync_folders()
     max_depth = 8
 
-    all_matches = {}
+    all_matches: Dict[str, Any] = {}
     for folder in sync_folders:
         logger.info(f"\nProcessing folder: {folder}")
         matches = associate_exes_with_ids(folder, indexes=repo, max_depth=max_depth)
-        all_matches.update(matches)
+        merge_matches(all_matches, matches, folder)
 
     return all_matches
+
+
+def merge_matches(all_matches: Dict[str, Any], matches: Dict[str, Any], sync_folder: str) -> None:
+    """Merges matches of one sync folder, keeping games whose folder names collide.
+
+    Games are keyed by their folder name; two different games named e.g. ``Game`` in two
+    sync folders would otherwise overwrite each other. The later one is keyed
+    ``"<name> (<sync folder>)"`` instead.
+    """
+    for key, data in matches.items():
+        existing = all_matches.get(key)
+        if existing is None or existing.get("exe_path") == data.get("exe_path"):
+            all_matches[key] = data
+            continue
+        unique_key = f"{key} ({sync_folder})"
+        logger.info(f"Folder name '{key}' found in several sync folders; storing {data.get('exe_path')} as '{unique_key}'")
+        all_matches[unique_key] = data
 
 
 def _enrich_user_selected_entry(game_info: Dict[str, Any], entry: Dict[str, Any]) -> None:
@@ -100,6 +117,7 @@ __all__ = [
     "GameMatcher",
     "associate_exes_with_ids",
     "run_identification",
+    "merge_matches",
     "add_files_to_user_selected",
     "main",
 ]

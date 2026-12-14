@@ -257,7 +257,7 @@ IGNORED_DIRS = {
     "installer",
     "installers",
     "setup",
-    "noSteam2Steam",
+    "nosteam2steam",
 }
 
 ASSET_DIRS = {

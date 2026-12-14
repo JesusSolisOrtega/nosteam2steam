@@ -1,7 +1,8 @@
 """Unit tests for atomic game identification components."""
 
-import tempfile
+import os
 from pathlib import Path
+import tempfile
 import unittest
 
 from nosteam2steam.identification.candidates import CandidateResolver
@@ -542,6 +543,50 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertIn("DeadCells", results)
             mock_slug.assert_called_once_with("dead-cells", session=enhancer.session)
             mock_search.assert_not_called()
+
+
+
+class TestRobustnessRegressions(unittest.TestCase):
+    def test_same_folder_name_in_two_sync_folders_keeps_both_games(self):
+        from nosteam2steam.identification.identifier import merge_matches
+
+        all_matches = {}
+        merge_matches(all_matches, {"Game": {"exe_path": "/a/Game/game.exe"}}, "/a")
+        merge_matches(all_matches, {"Game": {"exe_path": "/b/Game/game.exe"}}, "/b")
+        merge_matches(all_matches, {"Game": {"exe_path": "/a/Game/game.exe"}}, "/a")
+        self.assertEqual(
+            {k: v["exe_path"] for k, v in all_matches.items()},
+            {"Game": "/a/Game/game.exe", "Game (/b)": "/b/Game/game.exe"},
+        )
+
+    def test_ignored_dirs_are_lowercase(self):
+        from nosteam2steam.config import IGNORED_DIRS
+
+        self.assertIn("nosteam2steam", IGNORED_DIRS)
+        self.assertTrue(all(d == d.lower() for d in IGNORED_DIRS))
+
+    def test_manifest_repository_does_not_recurse_when_offline(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification.manifests import ManifestRepository
+
+        with tempfile.TemporaryDirectory() as tmp_dir, patch(
+            "nosteam2steam.identification.manifests.download_file", return_value=False
+        ) as mock_download, patch("nosteam2steam.identification.manifests.INDEX_DIR", tmp_dir):
+            repo = ManifestRepository(index_dir=tmp_dir)
+            repo.close()
+        self.assertLessEqual(mock_download.call_count, 2)
+
+    def test_scanner_skips_symlinked_directories(self):
+        from nosteam2steam.identification.scanner import explore_directory_tree
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "Game").mkdir()
+            (root / "Game" / "game.exe").touch()
+            os.symlink(root, root / "Game" / "loop")
+            paths = {Path(i["path"]).relative_to(root).as_posix() for i in explore_directory_tree(str(root))}
+        self.assertEqual(paths, {"Game", "Game/game.exe"})
 
 
 if __name__ == "__main__":

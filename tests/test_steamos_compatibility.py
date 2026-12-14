@@ -1,22 +1,22 @@
 """Tests specifically validating portability and behavior on Steam Deck / SteamOS."""
 
-import unittest
-import tempfile
 import os
-import shutil
 from pathlib import Path
+import shutil
+import tempfile
+import unittest
 from unittest.mock import patch
 
+from nosteam2steam.backup.path_converter import transform_path_from_windows_to_proton
 from nosteam2steam.config import (
-    get_latest_proton_ge,
-    get_latest_proton,
-    get_proton_version,
-    get_current_user,
     generate_app_id,
     generate_short_app_id,
+    get_current_user,
+    get_latest_proton,
+    get_latest_proton_ge,
+    get_proton_version,
 )
 from nosteam2steam.identification.manual_adder import clean_executable_name
-from nosteam2steam.backup.path_converter import transform_path_from_windows_to_proton
 
 
 class TestSteamOSCompatibility(unittest.TestCase):
@@ -46,7 +46,7 @@ class TestSteamOSCompatibility(unittest.TestCase):
             (tools_dir / "GE-Proton10-1").mkdir()
             (tools_dir / "GE-Proton8-26").mkdir()
 
-            with patch("nosteam2steam.config.PROTON_GE_DIRS", [str(tools_dir)]):
+            with patch("nosteam2steam.steam.compat.PROTON_GE_DIRS", [str(tools_dir)]):
                 selected = get_latest_proton_ge()
                 self.assertEqual(
                     selected, "GE-Proton10-1", "GE-Proton version comparison must be numeric, not lexicographical."
@@ -64,21 +64,21 @@ class TestSteamOSCompatibility(unittest.TestCase):
             (common_dir / "Proton 9.0").mkdir()
             (common_dir / "Proton Experimental").mkdir()
 
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
                 selected = get_latest_proton()
                 self.assertEqual(selected, "Proton Experimental")
 
             # Remove Experimental to test fallback to highest numbered Proton
             shutil.rmtree(common_dir / "Proton Experimental")
 
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
                 selected = get_latest_proton()
                 self.assertEqual(selected, "Proton 9.0")
 
             # Remove Proton 9.0 to ensure 8.0 is selected next
             shutil.rmtree(common_dir / "Proton 9.0")
 
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
                 selected = get_latest_proton()
                 self.assertEqual(selected, "Proton 8.0")
 
@@ -107,7 +107,7 @@ class TestSteamOSCompatibility(unittest.TestCase):
             tmp_path = str(Path(tmp_dir) / "loginusers.vdf")
             Path(tmp_path).write_text(mock_vdf_content, encoding="utf-8")
 
-            with patch("nosteam2steam.config.LOGINUSERS_PATHS", [tmp_path]):
+            with patch("nosteam2steam.steam.environment.LOGINUSERS_PATHS", [tmp_path]):
                 current_user = get_current_user()
                 # 76561198012345678 - 76561197960265728 = 52079950
                 self.assertEqual(current_user, "52079950")

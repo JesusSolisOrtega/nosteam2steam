@@ -4,10 +4,16 @@ import logging
 import os
 import re
 from typing import Dict, List, Optional, Tuple
+
 import vdf
 
 from nosteam2steam.atomic import atomic_write
-from nosteam2steam.steam.environment import CONFIG_VDF_PATH, PROTON_DIRS, PROTON_GE_DIRS
+from nosteam2steam.steam.environment import (
+    CONFIG_VDF_PATH,
+    PROTON_DIRS,
+    PROTON_GE_DIRS,
+    get_steam_library_folders,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,22 +67,10 @@ def _unique_dirs(dir_list: List[str]) -> List[str]:
     return result
 
 
-def _get_config():
-    try:
-        from nosteam2steam import config
-
-        return config
-    except ImportError:
-        return None
-
-
 def get_latest_proton_ge(get_path: bool = False) -> Optional[str]:
     """Detects latest GE-Proton installation using numerical major/minor version sort."""
     candidates: List[Tuple[Tuple[int, int], str]] = []
-    cfg = _get_config()
-    ge_dirs = getattr(cfg, "PROTON_GE_DIRS", PROTON_GE_DIRS)
-
-    for proton_dir in _unique_dirs(ge_dirs):
+    for proton_dir in _unique_dirs(PROTON_GE_DIRS):
         try:
             entries = os.listdir(proton_dir)
         except OSError as e:
@@ -98,17 +92,14 @@ def get_latest_proton_ge(get_path: bool = False) -> Optional[str]:
 
 
 def _collect_proton_search_dirs() -> List[str]:
-    cfg = _get_config()
-    default_dirs = getattr(cfg, "PROTON_DIRS", PROTON_DIRS)
-    all_dirs = list(default_dirs)
-    if default_dirs is PROTON_DIRS and cfg and hasattr(cfg, "get_steam_library_folders"):
-        try:
-            for lib in cfg.get_steam_library_folders():
-                lib_common = str(lib / "steamapps" / "common")
-                if lib_common not in all_dirs and os.path.exists(lib_common):
-                    all_dirs.append(lib_common)
-        except Exception:
-            pass
+    all_dirs = list(PROTON_DIRS)
+    try:
+        for lib in get_steam_library_folders():
+            lib_common = str(lib / "steamapps" / "common")
+            if lib_common not in all_dirs and os.path.exists(lib_common):
+                all_dirs.append(lib_common)
+    except Exception as e:
+        logger.debug(f"Could not enumerate Steam library folders: {e}")
     return _unique_dirs(all_dirs)
 
 

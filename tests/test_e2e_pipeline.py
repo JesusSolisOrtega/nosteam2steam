@@ -139,7 +139,7 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.config.STEAMDECK_PATH", self.compatdata_dir), \
              patch("nosteam2steam.backup.creator.STEAMDECK_PATH", self.compatdata_dir), \
              patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
-             patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
+             patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.config.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.creator.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.inventory.get_backups_directory", return_value=self.backups_dir), \
@@ -190,7 +190,7 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.identification.scanner.get_sync_folders", return_value=[str(self.games_dir)]), \
              patch("nosteam2steam.identification.lutris.LutrisDataEnhancer.enhance_with_lutris_data", return_value={}), \
              patch("nosteam2steam.steam.grid.save_grid_images", return_value={}), \
-             patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
+             patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.config.get_backups_directory", return_value=self.backups_dir):
 

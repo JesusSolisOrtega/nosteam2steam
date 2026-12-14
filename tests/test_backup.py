@@ -503,7 +503,7 @@ class TestBackup(unittest.TestCase):
             pfx_drive_c = alt_compat_dir / "99999" / "pfx" / "drive_c"
             pfx_drive_c.mkdir(parents=True)
 
-            with patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[alt_compat_dir]):
+            with patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[alt_compat_dir]):
                 game_data = {"app_id_short": "99999"}
                 resolved = transform_path_from_windows_to_proton("<winAppData>/Game/save.dat", game_data)
                 self.assertTrue(str(resolved).startswith(str(pfx_drive_c)))

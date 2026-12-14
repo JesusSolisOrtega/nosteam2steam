@@ -21,14 +21,14 @@ if missing_deps:
     print(f"Error: {msg}", file=sys.stderr)
     sys.exit(1)
 
-from nosteam2steam import ui
-from nosteam2steam.i18n import _, set_language
-from nosteam2steam.steam import shortcuts
-from nosteam2steam.backup import manager as backup_manager, run_sync
+from nosteam2steam import config, ui
+from nosteam2steam.backup import manager as backup_manager
+from nosteam2steam.backup import run_sync
 from nosteam2steam.desktop import install_desktop_entry, uninstall_desktop_entry
-from nosteam2steam.identification import manual_adder
-from nosteam2steam.identification import data_manager
 from nosteam2steam.dialogs import show_settings_menu
+from nosteam2steam.i18n import _, set_language
+from nosteam2steam.identification import data_manager, manual_adder
+from nosteam2steam.steam import shortcuts
 from nosteam2steam.storage import show_storage_menu
 
 logger = logging.getLogger(__name__)
@@ -347,11 +347,40 @@ def _get_menu_dispatcher(quiet: bool = False) -> Dict[str, Callable[[], Any]]:
     }
 
 
+_CLI_FLAGS = (
+    "sync",
+    "add_games",
+    "sync_saves",
+    "clean_config",
+    "install_desktop",
+    "uninstall_desktop",
+    "migrate",
+    "restore_lost_saves",
+    "storage_audit",
+    "inspect_orphans",
+    "clean_orphans",
+    "purge_bak",
+)
+
+
+def _startup() -> None:
+    """Process-wide initialization, run once before any command."""
+    migrated = config.migrate_legacy_data_dir()
+    config.ensure_data_dirs()
+    config.configure_logging()
+    if migrated:
+        logger.info(f"Migrated legacy data directory into {migrated}")
+
+
 def main(argv=None):
     args = parse_arguments(argv)
+    _startup()
 
     if args.lang:
         set_language(args.lang, persist=False)
+
+    if any(getattr(args, flag, None) for flag in _CLI_FLAGS) and args.quiet:
+        ui.set_backend("none")
 
     if _run_cli_commands(args):
         return

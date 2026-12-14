@@ -1,10 +1,11 @@
-import re
-from pathlib import Path
 import logging
+from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Tuple
-from nosteam2steam.steam.environment import get_current_user
+
 from nosteam2steam.config import ROOT_PATH, STEAMDECK_PATH
 from nosteam2steam.identification.paths import path_exists_case_insensitive
+from nosteam2steam.steam.environment import get_all_compatdata_dirs, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +83,7 @@ class PathConverter:
 
         # 2. Check alternate Steam library folders and package systems (Flatpak / Snap / secondary storage)
         try:
-            from nosteam2steam.steam.environment import get_all_compatdata_dirs as env_get_dirs
-            import nosteam2steam.config as cfg
-
-            cfg_get_dirs = getattr(cfg, "get_all_compatdata_dirs", None)
-            active_get_dirs: Any = (
-                cfg_get_dirs
-                if getattr(cfg_get_dirs, "mock_calls", None) is not None and callable(cfg_get_dirs)
-                else env_get_dirs
-            )
-
-            for compat_dir in active_get_dirs():
+            for compat_dir in get_all_compatdata_dirs():
                 candidate = compat_dir / str(game_id) / "pfx" / "drive_c"
                 if candidate.exists():
                     return candidate
@@ -236,11 +227,6 @@ class PathConverter:
             if original_path.startswith("<base>"):
                 break
         return results
-
-    @staticmethod
-    def _extract_game_name(path):
-        match = re.search(r"/([^/]+)(/|$)", path)
-        return match.group(1) if match else "<game>"
 
     @staticmethod
     def _resolve_symlink_safe(path: Path) -> Optional[Path]:

@@ -8,7 +8,6 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from nosteam2steam import ui
 from nosteam2steam.i18n import _
-from nosteam2steam.steam.environment import ensure_steam_closed
 from nosteam2steam.steam.vdf_binary import (
     load_shortcuts,
     save_shortcuts,
@@ -16,7 +15,7 @@ from nosteam2steam.steam.vdf_binary import (
     reindex_shortcuts_alphabetically,
 )
 from nosteam2steam.steam.grid import save_grid_images
-from nosteam2steam.steam.compat import set_proton_compat_tools
+from nosteam2steam.steam.compat import get_proton_version, set_proton_compat_tools
 from nosteam2steam import user_state
 from nosteam2steam.steam.ids import (
     generate_app_id,
@@ -27,7 +26,9 @@ from nosteam2steam.steam.environment import (
     SHORTCUTS_FILE,
     STEAM_USERDATA_DIR,
     get_current_user,
-    get_proton_version,
+    is_steam_running,
+    is_steamdeck_gamemode,
+    shutdown_steam,
 )
 
 logger = logging.getLogger(__name__)
@@ -321,6 +322,41 @@ def add_games_to_shortcuts(
         return steam_id_mapping, games_added, 0
 
     return steam_id_mapping, games_added, games_updated
+
+
+def ensure_steam_closed() -> bool:
+    """Offers to close Steam before shortcuts.vdf is modified.
+
+    Steam rewrites shortcuts.vdf from memory on exit, which can discard our changes. In
+    SteamOS Game Mode Steam is the session itself, so it is never closed. Headless runs
+    only log a warning. Always returns True (the caller proceeds either way).
+    """
+    if is_steamdeck_gamemode():
+        logger.info("Running in SteamOS Game Mode; skipping Steam shutdown to preserve session.")
+        return True
+    if not is_steam_running():
+        return True
+    if not ui.is_interactive():
+        logger.warning("Steam is running; it may overwrite shortcuts.vdf when it exits. Restart Steam afterwards.")
+        return True
+
+    should_close = ui.ask_question(
+        title=_("Steam is running"),
+        text=_(
+            "Steam is currently running in the background.\n\n"
+            "To ensure new games are saved properly to shortcuts.vdf, Steam should be closed.\n\n"
+            "Do you want to close Steam now?"
+        ),
+        ok_label=_("Close Steam"),
+        cancel_label=_("Continue anyway"),
+        width=400,
+    )
+    if should_close:
+        with ui.progress_dialog(title=_("Steam"), text=_("Closing Steam client gracefully...")):
+            shutdown_steam()
+    else:
+        logger.warning("User chose to keep Steam running while modifying shortcuts.")
+    return True
 
 
 def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:

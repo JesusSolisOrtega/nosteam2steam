@@ -6,14 +6,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from nosteam2steam.backup.path_converter import (
+    PathConverter,
+    transform_path_from_windows_to_proton,
+)
 from nosteam2steam.config import (
     get_all_compatdata_dirs,
     get_steam_library_folders,
     get_steam_root,
-)
-from nosteam2steam.backup.path_converter import (
-    PathConverter,
-    transform_path_from_windows_to_proton,
 )
 from nosteam2steam.identification.folders import get_default_sync_folders
 from nosteam2steam.services import get_syncthing_service_name
@@ -96,7 +96,7 @@ class TestLinuxDistrosCompatibility(unittest.TestCase):
             save_folder.mkdir(parents=True)
             (save_folder / "save.dat").write_text("savedata")
 
-            with patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[secondary_compat]):
+            with patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[secondary_compat]):
                 resolved_prefix = PathConverter.get_proton_path("123456")
                 self.assertEqual(resolved_prefix, prefix_drive_c)
 

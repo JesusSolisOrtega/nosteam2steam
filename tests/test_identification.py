@@ -142,6 +142,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_lutris_data_enhancer_enrichment(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.lutris import LutrisDataEnhancer
 
         mock_associate_data = {
@@ -244,6 +245,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_download_file_ttl_freshness(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.manifests import download_file
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -258,6 +260,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_manifest_views_pickle_caching(self):
         import json
+
         from nosteam2steam.identification.manifests import ManifestRepository
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -292,6 +295,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_sqlite_manifest_compilation_and_queries(self):
         import yaml
+
         from nosteam2steam.identification.manifest_db import build_manifest_database
         from nosteam2steam.identification.manifests import ManifestRepository
 
@@ -406,8 +410,9 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertEqual(repo.get("yaml_by_steam_id")["588650"]["game_name"], "Dead Cells")
 
     def test_add_files_to_user_selected_enrichment(self):
-        from nosteam2steam.identification.identifier import add_files_to_user_selected
         from unittest.mock import MagicMock
+
+        from nosteam2steam.identification.identifier import add_files_to_user_selected
 
         mock_repo = MagicMock()
         mock_repo.get_by_name.return_value = {
@@ -439,8 +444,9 @@ class TestIdentificationComponents(unittest.TestCase):
         from nosteam2steam.identification.data_manager import GameDataManager
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            temp_json = str(Path(tmp_dir) / "games.json")
-            mgr = GameDataManager(temp_json)
+            from nosteam2steam.user_state import UserStateDatabase
+
+            mgr = GameDataManager(UserStateDatabase(str(Path(tmp_dir) / "state.sqlite3"), auto_migrate=False))
             existing = {
                 "name": "Game A",
                 "exe_path": "/games/a.exe",
@@ -521,6 +527,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_lutris_early_exit_by_slug(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.lutris import LutrisDataEnhancer
 
         mock_data = {

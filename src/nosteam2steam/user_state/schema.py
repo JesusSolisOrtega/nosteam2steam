@@ -3,6 +3,7 @@
 import json
 import logging
 import sqlite3
+
 from nosteam2steam.user_state.rows import upsert_single_steam_shortcut
 
 logger = logging.getLogger(__name__)

@@ -1,27 +1,15 @@
 """Steam library integration and shortcut management."""
 
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
-import sys
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
-from nosteam2steam import ui
+from nosteam2steam import ui, user_state
 from nosteam2steam.i18n import _
-from nosteam2steam.steam.vdf_binary import (
-    load_shortcuts,
-    save_shortcuts,
-    get_valid_shortcuts,
-    reindex_shortcuts_alphabetically,
-)
-from nosteam2steam.steam.grid import save_grid_images
 from nosteam2steam.steam.compat import get_proton_version, set_proton_compat_tools
-from nosteam2steam import user_state
-from nosteam2steam.steam.ids import (
-    generate_app_id,
-    generate_short_app_id,
-    generate_shortcut_id,
-)
 from nosteam2steam.steam.environment import (
     SHORTCUTS_FILE,
     STEAM_USERDATA_DIR,
@@ -30,17 +18,32 @@ from nosteam2steam.steam.environment import (
     is_steamdeck_gamemode,
     shutdown_steam,
 )
+from nosteam2steam.steam.grid import save_grid_images
+from nosteam2steam.steam.ids import (
+    generate_app_id,
+    generate_short_app_id,
+    generate_shortcut_id,
+)
+from nosteam2steam.steam.vdf_binary import (
+    get_valid_shortcuts,
+    load_shortcuts,
+    reindex_shortcuts_alphabetically,
+    save_shortcuts,
+)
+
+if TYPE_CHECKING:
+    from nosteam2steam.user_state import UserStateDatabase
 
 logger = logging.getLogger(__name__)
 
 
-def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db_or_path: Optional[Any] = None) -> None:
+def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db: Optional[UserStateDatabase] = None) -> None:
     try:
-        db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="shortcuts")
-        existing_mapping = db.get_steam_shortcuts()
+        database = user_state.user_db(db)
+        existing_mapping = database.get_steam_shortcuts()
         if steam_id_mapping:
             existing_mapping.update(steam_id_mapping)
-            db.save_steam_shortcuts(existing_mapping)
+            database.save_steam_shortcuts(existing_mapping)
             logger.info("Game-steam_id mapping updated in UserStateDatabase")
         else:
             logger.info("No new games found to update.")
@@ -48,9 +51,9 @@ def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db_or_path: Optional
         logger.error(f"Error saving game-steam_id mapping: {e}")
 
 
-def process_user_selected_games(db_or_path: Optional[Any] = None) -> None:
+def process_user_selected_games(db: Optional[UserStateDatabase] = None) -> None:
     try:
-        user_db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="games")
+        user_db = user_state.user_db(db)
         games_data = user_db.get_installed_games()
         needs_processing = any(
             game.get("user_selected", False) and ("files" not in game or not game["files"] or "gbm_config" not in game)
@@ -67,9 +70,9 @@ def process_user_selected_games(db_or_path: Optional[Any] = None) -> None:
         logger.error(f"Error processing user-selected games: {e}")
 
 
-def load_games(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def load_games(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     try:
-        user_db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="games")
+        user_db = user_state.user_db(db)
         games = user_db.get_installed_games()
         for game in games.values():
             if "exe_path" in game:
@@ -359,12 +362,12 @@ def ensure_steam_closed() -> bool:
     return True
 
 
-def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def _add_games_to_steam(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     logger.info("Starting script...")
 
-    process_user_selected_games(db_or_path)
+    process_user_selected_games(db)
 
-    games = load_games(db_or_path)
+    games = load_games(db)
     logger.info(f"Loaded {len(games)} games for Steam shortcut integration.")
 
     selected_user = get_current_user()
@@ -399,17 +402,16 @@ def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
             total_updated += updated
 
         progress.update(_("Saving shortcuts catalog..."))
-        save_steam_id_mapping(steam_id_mapping, db_or_path)
+        save_steam_id_mapping(steam_id_mapping, db)
 
     logger.info("Script finished successfully.")
     return {"added": total_added, "updated": total_updated, "total": len(games)}
 
 
-def main(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def main(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     ensure_steam_closed()
-    return _add_games_to_steam(db_or_path)
+    return _add_games_to_steam(db)
 
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else None
-    main(target)
+    main()

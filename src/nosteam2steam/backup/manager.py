@@ -21,7 +21,7 @@ from nosteam2steam.backup.creator import verify_and_create_missing_backup
 from nosteam2steam.backup.path_converter import transform_path_from_windows_to_proton
 from nosteam2steam.backup.lost_saves import restore_lost_saves
 
-from nosteam2steam.config import ID_MAP_PATH, INVENTORY_FILE, SCRIPT_DIR, get_backups_directory
+from nosteam2steam.config import SCRIPT_DIR, get_backups_directory
 from nosteam2steam.i18n import _
 from nosteam2steam.dialogs import select_backup_directory
 from nosteam2steam import ui
@@ -84,17 +84,16 @@ def _sync_game_backups(
 
 
 def run_sync(
-    db_or_path: Optional[Any] = None,
+    db: Optional[Any] = None,
     backups_path: Optional[Union[str, Path]] = None,
-    **kwargs: Any,
 ) -> Dict[str, int]:
     config_logging()
     target_backups = Path(backups_path) if backups_path is not None else Path(get_backups_directory())
 
     logger.info("Starting synchronization process")
 
-    db_target = db_or_path or kwargs.get("id_map_path") or ID_MAP_PATH
-    inv_target = db_or_path or kwargs.get("inventory_path") or INVENTORY_FILE
+    db_target = db
+    inv_target = db
 
     games_mapping = load_games_mapping(db_target)
 
@@ -144,9 +143,9 @@ def run_sync(
             )
 
         if inventory_update or synced_count > 0:
-            inventory = generate_games_inventory(db_or_path=db_target)
+            inventory = generate_games_inventory(backups_path=target_backups, db=db_target)
             logger.debug("Inventory updated")
-        save_sync_record(record, db_or_path=db_target)
+        save_sync_record(record, db=db_target)
         logger.info("Synchronization process completed")
         return {"synced": synced_count, "created": created_count, "total": total_games}
 

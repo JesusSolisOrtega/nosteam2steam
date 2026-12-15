@@ -93,21 +93,23 @@ class TestShortcuts(unittest.TestCase):
             self.assertFalse(game_exists(self.sample_shortcuts, "/path/to/other.exe", "Other"))
 
     def test_process_user_selected_games_trigger(self):
-        import json
-        from nosteam2steam.steam.shortcuts import process_user_selected_games
         from unittest.mock import patch
 
+        from nosteam2steam.steam.shortcuts import process_user_selected_games
+
         with tempfile.TemporaryDirectory() as tmp_dir:
-            temp_path = str(Path(tmp_dir) / "games.json")
-            sample_data = {
+            from nosteam2steam.user_state import UserStateDatabase
+
+            db = UserStateDatabase(str(Path(tmp_dir) / "state.sqlite3"), auto_migrate=False)
+            db.save_installed_games({
                 "Game1": {
                     "name": "Game 1",
+                    "exe_path": "/games/game1.exe",
                     "user_selected": True,
                     "files": {},
                     # Missing gbm_config
                 }
-            }
-            Path(temp_path).write_text(json.dumps(sample_data), encoding="utf-8")
+            })
 
             with patch("nosteam2steam.identification.identifier.add_files_to_user_selected") as mock_add:
                 mock_add.return_value = {
@@ -118,13 +120,14 @@ class TestShortcuts(unittest.TestCase):
                         "gbm_config": {"original_name": "Game 1"},
                     }
                 }
-                process_user_selected_games(temp_path)
+                process_user_selected_games(db)
                 mock_add.assert_called_once()
 
     def test_process_user_selected_games_user_state_db(self):
-        from nosteam2steam.user_state import UserStateDatabase
-        from nosteam2steam.steam.shortcuts import process_user_selected_games, _add_games_to_steam
         from unittest.mock import patch
+
+        from nosteam2steam.steam.shortcuts import _add_games_to_steam, process_user_selected_games
+        from nosteam2steam.user_state import UserStateDatabase
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_path = os.path.join(tmp_dir, "test_user_state.sqlite3")

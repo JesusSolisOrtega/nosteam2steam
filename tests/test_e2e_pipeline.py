@@ -145,7 +145,7 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.backup.inventory.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.manager.get_backups_directory", return_value=self.backups_dir):
 
-            sync_res = run_sync(db_or_path=self.db)
+            sync_res = run_sync(db=self.db)
             self.assertGreaterEqual(sync_res.get("created", 0), 1)
 
             # Verify that real .7z archive exists on disk
@@ -169,7 +169,7 @@ class TestE2EPipeline(unittest.TestCase):
             self.assertEqual(len(self.db.get_backup_inventory()), 0)
 
             # Run restore_lost_saves in auto mode
-            restore_lost_saves(db_or_path=self.db, search_mode="auto", backups_path=self.backups_dir)
+            restore_lost_saves(db=self.db, search_mode="auto", backups_path=self.backups_dir)
 
             # Verify that Hades backup was successfully recovered from the historical prefix
             reloaded_inv = self.db.get_backup_inventory()

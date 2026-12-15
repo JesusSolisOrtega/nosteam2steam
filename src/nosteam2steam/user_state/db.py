@@ -28,6 +28,9 @@ from nosteam2steam.user_state.schema import init_schema
 
 logger = logging.getLogger(__name__)
 
+# PRAGMA user_version once the one-shot import of legacy JSON files has run.
+LEGACY_IMPORT_SCHEMA_VERSION = 1
+
 
 class UserStateDatabase:
     """Manages transactional user state across installation, Steam linking, and backups."""
@@ -59,7 +62,13 @@ class UserStateDatabase:
         conn.commit()
 
         if auto_migrate:
-            self.run_legacy_auto_migrations()
+            # Legacy JSON files are imported once per database. Re-importing whenever a
+            # table is empty would resurrect data the user deliberately cleared.
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version < LEGACY_IMPORT_SCHEMA_VERSION:
+                self.run_legacy_auto_migrations()
+                conn.execute(f"PRAGMA user_version = {LEGACY_IMPORT_SCHEMA_VERSION}")
+                conn.commit()
 
     def run_legacy_auto_migrations(self) -> None:
         """Executes independent legacy JSON migrations for each table if absent."""

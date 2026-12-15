@@ -6,42 +6,39 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from nosteam2steam.backup.metadata import load_metadata_from_7z
 from nosteam2steam.config import (
     INVENTORY_FILE,
     USER_STATE_DB_FILE,
     get_backups_directory,
 )
-from nosteam2steam.backup.archive import load_metadata_from_7z
-from nosteam2steam.user_state import resolve_user_state_db
+from nosteam2steam.user_state import UserStateDatabase, user_db
 
 logger = logging.getLogger(__name__)
 
 
-def load_games_mapping(db_or_path: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+def load_games_mapping(db: Optional[UserStateDatabase] = None) -> Optional[Dict[str, Any]]:
     """Loads game ID mapping dictionary from UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="shortcuts")
-        return user_db.get_steam_shortcuts()
+        return user_db(db).get_steam_shortcuts()
     except Exception as e:
         logger.error(f"Error loading game mapping from user state: {e}")
         return None
 
 
-def load_sync_record(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def load_sync_record(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     """Loads synchronization audit record from UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="sync")
-        return user_db.get_sync_records()
+        return user_db(db).get_sync_records()
     except Exception as e:
         logger.debug(f"Error loading sync records: {e}")
         return {}
 
 
-def save_sync_record(record: Dict[str, Any], db_or_path: Optional[Any] = None) -> None:
+def save_sync_record(record: Dict[str, Any], db: Optional[UserStateDatabase] = None) -> None:
     """Persists synchronization audit record to UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="sync")
-        user_db.save_sync_records(record)
+        user_db(db).save_sync_records(record)
     except Exception as e:
         logger.error(f"Error saving sync records: {e}")
 
@@ -120,11 +117,10 @@ def get_files_date(path: Union[str, Path]) -> Optional[datetime]:
     return datetime.fromtimestamp(max_mtime) if max_mtime is not None else None
 
 
-def _load_inventory_cache(db_or_path: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:
+def _load_inventory_cache(db: Optional[UserStateDatabase] = None) -> Dict[str, Dict[str, Any]]:
     existing_cache: Dict[str, Dict[str, Any]] = {}
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="inventory")
-        raw_inv = user_db.get_backup_inventory()
+        raw_inv = user_db(db).get_backup_inventory()
         for g_name, entries in raw_inv.items():
             for entry in entries:
                 f_name = entry.get("folder")
@@ -236,8 +232,7 @@ def _scan_folder_for_game_entry(
 
 def generate_games_inventory(
     backups_path: Optional[Union[str, Path]] = None,
-    inventory_path: Optional[Union[str, Path]] = None,
-    db_or_path: Optional[Any] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Scans the backups directory, extracts metadata from .7z archives,
@@ -249,8 +244,8 @@ def generate_games_inventory(
     backups_path = Path(backups_path)
     backups_path.mkdir(parents=True, exist_ok=True)
 
-    user_db = resolve_user_state_db(db_or_path or inventory_path, legacy_json_type="inventory")
-    existing_cache = _load_inventory_cache(user_db)
+    database = user_db(db)
+    existing_cache = _load_inventory_cache(database)
 
     for folder in backups_path.iterdir():
         res = _scan_folder_for_game_entry(folder, existing_cache)
@@ -258,29 +253,28 @@ def generate_games_inventory(
             game_name, game_entry = res
             inventory.setdefault(game_name, []).append(game_entry)
 
-    user_db.save_backup_inventory(inventory)
+    database.save_backup_inventory(inventory)
     logger.info("Inventory generated and saved to UserStateDatabase")
     return inventory
 
 
 def load_games_backup_inventory(
-    db_or_path: Optional[Any] = None,
-    inventory_path: Optional[Union[str, Path]] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Loads inventory from UserStateDatabase, generating it if absent or outdated.
     """
     backups_path = Path(get_backups_directory())
     backups_path.mkdir(parents=True, exist_ok=True)
-    user_db = resolve_user_state_db(db_or_path or inventory_path, legacy_json_type="inventory")
+    database = user_db(db)
 
     try:
-        cached_db = user_db.get_backup_inventory()
-        if cached_db and not file_needs_update(user_db.db_path, backups_path=backups_path):
+        cached_db = database.get_backup_inventory()
+        if cached_db and not file_needs_update(database.db_path, backups_path=backups_path):
             return cached_db
 
         logger.info("Inventory is absent or outdated. Generating inventory...")
-        return generate_games_inventory(backups_path=backups_path, db_or_path=user_db)
+        return generate_games_inventory(backups_path=backups_path, db=database)
     except Exception as e:
         logger.error(f"Error loading or generating inventory: {e}")
         return None

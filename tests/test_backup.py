@@ -106,7 +106,9 @@ class TestBackup(unittest.TestCase):
 
     def test_sync_record_persistence(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
-            record_path = Path(tmp_dir) / "sync_record.json"
+            from nosteam2steam.user_state import UserStateDatabase
+
+            record_db = UserStateDatabase(str(Path(tmp_dir) / "state.sqlite3"), auto_migrate=False)
             sample_record = {
                 "Hollow Knight": {
                     "/path/to/backup.7z": {
@@ -117,8 +119,8 @@ class TestBackup(unittest.TestCase):
                     }
                 }
             }
-            save_sync_record(sample_record, record_path)
-            loaded = load_sync_record(record_path)
+            save_sync_record(sample_record, record_db)
+            loaded = load_sync_record(record_db)
             self.assertEqual(loaded, sample_record)
 
     def test_get_files_date(self):
@@ -359,8 +361,10 @@ class TestBackup(unittest.TestCase):
                 file_name="Hollow Knight [metrics-test-123].7z",
             )
 
-            inv_file = tmp_path / "inventory.json"
-            inv = generate_games_inventory(backups_path=tmp_path / "backups", inventory_path=inv_file)
+            from nosteam2steam.user_state import UserStateDatabase
+
+            inv_db = UserStateDatabase(str(tmp_path / "state.sqlite3"), auto_migrate=False)
+            inv = generate_games_inventory(backups_path=tmp_path / "backups", db=inv_db)
 
             self.assertIsNotNone(inv)
             assert inv is not None
@@ -578,7 +582,7 @@ class TestBackup(unittest.TestCase):
                  patch("nosteam2steam.backup.lost_saves._get_historical_appids", return_value=["999888"]), \
                  patch("nosteam2steam.backup.lost_saves._get_alternative_appids") as mock_exh, \
                  patch("nosteam2steam.backup.lost_saves.restore_game_saves", return_value=True) as mock_restore:
-                restore_lost_saves(db_or_path=db, search_mode="historical")
+                restore_lost_saves(db=db, search_mode="historical")
                 self.assertEqual(mock_restore.call_count, 1)
                 self.assertEqual(mock_exh.call_count, 0)
                 mock_restore.assert_called_with(
@@ -595,7 +599,7 @@ class TestBackup(unittest.TestCase):
                  patch("nosteam2steam.backup.lost_saves._get_historical_appids") as mock_hist, \
                  patch("nosteam2steam.backup.lost_saves._get_alternative_appids", return_value=["777666"]) as mock_exh, \
                  patch("nosteam2steam.backup.lost_saves.restore_game_saves", return_value=True) as mock_restore:
-                restore_lost_saves(db_or_path=db, search_mode="exhaustive")
+                restore_lost_saves(db=db, search_mode="exhaustive")
                 self.assertEqual(mock_hist.call_count, 0)
                 self.assertEqual(mock_exh.call_count, 1)
                 self.assertEqual(mock_restore.call_count, 1)
@@ -606,7 +610,7 @@ class TestBackup(unittest.TestCase):
                  patch("nosteam2steam.backup.lost_saves._get_historical_appids", return_value=["999888"]), \
                  patch("nosteam2steam.backup.lost_saves._get_alternative_appids", return_value=["777666"]) as mock_exh, \
                  patch("nosteam2steam.backup.lost_saves.restore_game_saves", side_effect=[False, True]) as mock_restore:
-                restore_lost_saves(db_or_path=db, search_mode="auto")
+                restore_lost_saves(db=db, search_mode="auto")
                 self.assertEqual(mock_restore.call_count, 2)
                 self.assertEqual(mock_exh.call_count, 1)
             db.close()

@@ -1,19 +1,24 @@
 """Unit tests for Steam grid artwork downloading and fallback cascade."""
 
-import unittest
-from unittest.mock import patch, MagicMock
-import tempfile
 from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
 
 from nosteam2steam.steam.grid import (
-    search_steam_app_id,
-    get_steam_images,
     get_gog_images,
+    get_steam_images,
     save_grid_images,
+    search_steam_app_id,
 )
 
 
 class TestGrid(unittest.TestCase):
+    def setUp(self):
+        from nosteam2steam.steam.grid import miss_cache
+
+        miss_cache.reset()
+
     def test_get_steam_images(self):
         urls = get_steam_images("367520")
         self.assertIn("header", urls)
@@ -22,7 +27,7 @@ class TestGrid(unittest.TestCase):
         self.assertIn("library_600x900", urls)
         self.assertEqual(urls["library_600x900"], "https://cdn.akamai.steamstatic.com/steam/apps/367520/library_600x900.jpg")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_gog_images(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -40,7 +45,7 @@ class TestGrid(unittest.TestCase):
         self.assertEqual(gog_imgs["background"], "https://images-1.gog-statics.com/bg.jpg")
         self.assertEqual(gog_imgs["logo"], "https://images-1.gog-statics.com/logo.png")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_search_steam_app_id_success(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -53,7 +58,7 @@ class TestGrid(unittest.TestCase):
         appid = search_steam_app_id("Hollow Knight")
         self.assertEqual(appid, "367520")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_search_steam_app_id_not_found(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -168,3 +173,40 @@ class TestGrid(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestArtworkMissCache(unittest.TestCase):
+    def setUp(self):
+        from nosteam2steam.steam.grid import miss_cache
+
+        miss_cache.reset()
+
+    @patch("requests.Session.get")
+    def test_404_is_not_requested_again_and_survives_restart(self, mock_get):
+        from nosteam2steam.steam.grid import download_image, miss_cache
+
+        mock_get.return_value = MagicMock(status_code=404, content=b"")
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = str(Path(tmp) / "misses.json")
+            miss_cache.load(cache_file)
+            target = str(Path(tmp) / "img.jpg")
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertEqual(mock_get.call_count, 1)
+            miss_cache.save()
+
+            miss_cache.reset()
+            miss_cache.load(cache_file)
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertEqual(mock_get.call_count, 1)
+
+    @patch("requests.Session.get")
+    def test_network_errors_are_not_cached(self, mock_get):
+        from nosteam2steam.steam.grid import download_image
+
+        mock_get.side_effect = OSError("offline")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = str(Path(tmp) / "img.jpg")
+            download_image("https://example.invalid/b.jpg", target)
+            download_image("https://example.invalid/b.jpg", target)
+        self.assertEqual(mock_get.call_count, 2)

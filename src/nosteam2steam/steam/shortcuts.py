@@ -5,7 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from nosteam2steam import ui, user_state
 from nosteam2steam.i18n import _
@@ -18,7 +18,7 @@ from nosteam2steam.steam.environment import (
     is_steamdeck_gamemode,
     shutdown_steam,
 )
-from nosteam2steam.steam.grid import save_grid_images
+from nosteam2steam.steam.grid import existing_artwork, miss_cache, save_grid_images
 from nosteam2steam.steam.ids import (
     generate_app_id,
     generate_short_app_id,
@@ -145,62 +145,6 @@ def create_shortcut_dict(
     }
 
 
-def add_entry(shortcuts: Dict[str, Any], input_tuple: Tuple) -> None:
-    entry_id = input_tuple[13][0]
-    shortcuts[entry_id] = {
-        "appid": int(input_tuple[0]),
-        "appname": input_tuple[1],
-        "Exe": input_tuple[2],
-        "StartDir": input_tuple[3],
-        "icon": input_tuple[4],
-        "ShortcutPath": input_tuple[5],
-        "LaunchOptions": input_tuple[6],
-        "IsHidden": int(input_tuple[7]),
-        "AllowDesktopConfig": int(input_tuple[8]),
-        "AllowOverlay": int(input_tuple[9]),
-        "OpenVR": int(input_tuple[10]),
-        "Devkit": int(input_tuple[11]),
-        "DevkitGameID": input_tuple[12],
-        "DevkitOverrideAppID": 0,
-        "LastPlayTime": 0,
-        "FlatpakAppID": "",
-        "tags": {},
-    }
-
-
-def input_preparation(args: Tuple, entry_index: Tuple[str, int]) -> Tuple:
-    var_appid = args[0]
-    var_app_name = args[1]
-    var_path = f'"{args[2]}"'
-    var_start_dir = f'"{args[3]}"'
-    var_icon_path = args[4]
-    var_shortcut_path = args[5]
-    var_launch_options = args[6]
-    var_is_hidden = args[7]
-    var_allow_desktop_config = args[8]
-    var_allow_overlay = args[9]
-    var_open_vr = args[10]
-    var_devkit = args[11]
-    var_devkit_game_id = args[12] if len(args) > 12 else ""
-
-    return (
-        var_appid,
-        var_app_name,
-        var_path,
-        var_start_dir,
-        var_icon_path,
-        var_shortcut_path,
-        var_launch_options,
-        var_is_hidden,
-        var_allow_desktop_config,
-        var_allow_overlay,
-        var_open_vr,
-        var_devkit,
-        var_devkit_game_id,
-        entry_index,
-    )
-
-
 def _register_new_shortcut_entry(
     shortcuts: Dict[str, Any],
     user_config_dir: str,
@@ -226,9 +170,18 @@ def _register_new_shortcut_entry(
     )
 
 
-def _fetch_artwork_task(args: Tuple[str, str, Dict[str, Any], str, str]) -> Tuple[str, Dict[str, str]]:
+def _fetch_artwork_task(args: Tuple[str, str, Dict[str, Any], str, str]) -> bool:
+    """Downloads missing artwork for one game; returns True when new files were written."""
     app_id_short, user_config_dir, game_data, app_id_long, exe_path = args
-    return app_id_short, save_grid_images(app_id_short, user_config_dir, game_data, app_id_long, exe_path)
+    before = existing_artwork(app_id_short, user_config_dir)
+    save_grid_images(app_id_short, user_config_dir, game_data, app_id_long, exe_path)
+    return bool(existing_artwork(app_id_short, user_config_dir) - before)
+
+
+def _artwork_miss_cache_path() -> str:
+    from nosteam2steam.config import SCRIPT_DIR
+
+    return os.path.join(str(SCRIPT_DIR), "artwork_misses.json")
 
 
 def _preload_all_game_artwork(
@@ -248,24 +201,37 @@ def _preload_all_game_artwork(
     ]
     updated = 0
     workers = min(8, os.cpu_count() or 4)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for idx, (app_id, images) in enumerate(pool.map(_fetch_artwork_task, tasks), 1):
-            if images:
-                updated += 1
-            if progress_callback:
-                progress_callback(
-                    _("Configuring artwork ({current}/{total})", current=idx, total=len(valid_games))
-                )
+    miss_cache.load(_artwork_miss_cache_path())
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for idx, changed in enumerate(pool.map(_fetch_artwork_task, tasks), 1):
+                if changed:
+                    updated += 1
+                if progress_callback:
+                    progress_callback(
+                        _("Configuring artwork ({current}/{total})", current=idx, total=len(valid_games))
+                    )
+    finally:
+        miss_cache.save()
     return updated
 
 
 def add_games_to_shortcuts(
-    games: Dict[str, Any], user_id: str, progress_callback: Optional[Callable[[str], None]] = None
+    games: Dict[str, Any],
+    user_id: str,
+    progress_callback: Optional[Callable[[str], None]] = None,
+    owned_appids: Optional[Set[int]] = None,
 ) -> Tuple[Dict[str, Any], int, int]:
+    """Adds games to the user's shortcuts.vdf.
+
+    ``owned_appids`` lists the short AppIDs created by NoSteam2Steam; only those shortcuts
+    may be pruned when their executable disappears. Shortcuts from the user or other tools
+    are never removed.
+    """
     user_config_dir = os.path.join(STEAM_USERDATA_DIR, user_id, "config")
     shortcuts_path = os.path.join(user_config_dir, SHORTCUTS_FILE)
 
-    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path)
+    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path, owned_appids)
     shortcuts = reindex_shortcuts_alphabetically(valid_shortcuts)
 
     steam_id_mapping = {}
@@ -327,6 +293,14 @@ def add_games_to_shortcuts(
     return steam_id_mapping, games_added, games_updated
 
 
+def _load_owned_appids(db: Optional[UserStateDatabase] = None) -> Set[int]:
+    try:
+        return user_state.user_db(db).get_owned_shortcut_appids()
+    except Exception as e:
+        logger.warning(f"Could not load owned shortcut AppIDs; stale shortcuts will not be pruned: {e}")
+        return set()
+
+
 def ensure_steam_closed() -> bool:
     """Offers to close Steam before shortcuts.vdf is modified.
 
@@ -380,12 +354,8 @@ def _add_games_to_steam(db: Optional[UserStateDatabase] = None) -> Dict[str, Any
         )
         return {"added": 0, "updated": 0, "total": 0}
 
-    if selected_user == "all":
-        user_folders = [
-            f for f in os.listdir(STEAM_USERDATA_DIR) if os.path.isdir(os.path.join(STEAM_USERDATA_DIR, f)) and f != "0"
-        ]
-    else:
-        user_folders = [selected_user]
+    user_folders = [selected_user]
+    owned_appids = _load_owned_appids(db)
 
     steam_id_mapping = {}
     total_added = 0
@@ -395,7 +365,7 @@ def _add_games_to_steam(db: Optional[UserStateDatabase] = None) -> Dict[str, Any
         for user_id in user_folders:
             logger.info(f"Processing user: {user_id}")
             user_steam_id_mapping, added, updated = add_games_to_shortcuts(
-                games, user_id, progress_callback=lambda msg: progress.update(msg)
+                games, user_id, progress_callback=lambda msg: progress.update(msg), owned_appids=owned_appids
             )
             steam_id_mapping.update(user_steam_id_mapping)
             total_added += added

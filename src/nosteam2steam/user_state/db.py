@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import threading
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from nosteam2steam.atomic import atomic_write
 from nosteam2steam.config import (
@@ -371,6 +371,21 @@ class UserStateDatabase:
         )
         row = cur.fetchone()
         return str(row[0]) if row else None
+
+    def get_owned_shortcut_appids(self) -> Set[int]:
+        """Returns every short AppID this tool has ever generated (current and historical)."""
+        cur = self.get_connection().cursor()
+        cur.execute(
+            "SELECT app_id_short FROM installed_games WHERE app_id_short != '' "
+            "UNION SELECT id_value FROM game_id_history WHERE id_type = 'steam_short'"
+        )
+        owned: Set[int] = set()
+        for (value,) in cur.fetchall():
+            try:
+                owned.add(int(value) & 0xFFFFFFFF)
+            except (TypeError, ValueError):
+                continue
+        return owned
 
     def clear_id_history(self) -> None:
         """Purges historical identifier associations."""

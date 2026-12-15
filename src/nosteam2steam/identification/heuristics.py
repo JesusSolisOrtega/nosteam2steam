@@ -82,7 +82,7 @@ def calculate_name_similarity(name1: str, name2: str) -> int:
         return max(len(n1), len(n2))
 
     prefix = 0
-    for c1, c2 in zip(n1, n2):
+    for c1, c2 in zip(n1, n2, strict=False):  # prefixes of different lengths
         if c1 == c2:
             prefix += 1
         else:

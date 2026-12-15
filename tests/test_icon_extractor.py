@@ -1,9 +1,9 @@
 """Unit tests for the universal PE icon extraction subsystem."""
 
+from pathlib import Path
 import struct
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 from nosteam2steam.steam.icon_extractor import (

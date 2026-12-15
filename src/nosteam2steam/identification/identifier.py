@@ -9,7 +9,11 @@ from nosteam2steam.config import (
     XML_FILE,
     YAML_FILE,
 )
-from nosteam2steam.identification.manifests import verify_and_download_files, get_manifest_repository, ManifestRepository
+from nosteam2steam.identification.manifests import (
+    ManifestRepository,
+    get_manifest_repository,
+    verify_and_download_files,
+)
 from nosteam2steam.identification.matcher import GameMatcher
 from nosteam2steam.identification.scanner import get_sync_folders
 

@@ -1,13 +1,12 @@
 """Fuzzy title matching and executable heuristic detection subsystem."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import os
 from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 from nosteam2steam.config import (
-    ASSET_DIRS,
     DEFAULT_SYNC_FOLDER,
     IGNORED_DIRS,
     INDEX_DIR,
@@ -166,50 +165,6 @@ class GameMatcher:
                 for p in ["unins", "setup", "crash", "unitycrash", "redist"]
             )
         ]
-        if not exes:
-            return None
-        exes.sort(key=lambda p: (len(Path(p).parts), len(Path(p).name)))
-        return {
-            "folder_name": folder,
-            "folder_path": folder_path,
-            "exe_path": exes[0],
-            "all_exes": exes,
-        }
-
-    def _record_unmatched_candidates(self, unmatched_folders: List[Tuple[str, str]]) -> None:
-        """Records folders and executable candidates that could not be automatically matched."""
-        candidates = []
-        for folder, folder_path in unmatched_folders:
-            items = self.dir_cache.get_tree(folder_path, self.max_depth)
-            if items is not None:
-                if candidate := self._extract_unmatched_from_items(folder, folder_path, items):
-                    candidates.append(candidate)
-                continue
-
-            if candidate := self._scan_folder_for_unmatched(folder, folder_path):
-                candidates.append(candidate)
-
-        if candidates:
-            self._save_unmatched_candidates(candidates)
-
-    @staticmethod
-    def _scan_folder_for_unmatched(folder: str, folder_path: str) -> Optional[Dict[str, Any]]:
-        exes = []
-        try:
-            for root, dirs, files in os.walk(folder_path):
-                dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ASSET_DIRS]
-                rel_parts = Path(root).relative_to(folder_path).parts
-                if len(rel_parts) > 3:
-                    dirs.clear()
-                    continue
-                for f in files:
-                    if f.lower().endswith(".exe") and not any(
-                        p in f.lower() for p in ["unins", "setup", "crash", "unitycrash", "redist"]
-                    ):
-                        exes.append(os.path.join(root, f))
-        except OSError:
-            pass
-
         if not exes:
             return None
         exes.sort(key=lambda p: (len(Path(p).parts), len(Path(p).name)))

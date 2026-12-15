@@ -45,11 +45,17 @@ select = [
     "F",    # Pyflakes logic errors, undefined names
     "E9",   # Syntax errors
     "W6",   # Deprecated features
+    "B",    # flake8-bugbear: likely bugs (mutable defaults, loop closures, ...)
+    "I",    # import sorting
 ]
 ignore = [
     "E501", # Line length
     "E402", # Module level import placement (dynamic Zenity CLI)
 ]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["nosteam2steam", "tests"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

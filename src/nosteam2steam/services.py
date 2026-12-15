@@ -7,9 +7,9 @@ from typing import Optional
 
 import requests
 
+from nosteam2steam import ui
 from nosteam2steam.config import SERVICE_FILE
 from nosteam2steam.i18n import _
-from nosteam2steam import ui
 
 logger = logging.getLogger(__name__)
 

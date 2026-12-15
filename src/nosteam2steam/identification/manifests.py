@@ -1,18 +1,16 @@
 """Ludusavi and Game Backup Monitor manifest download and indexing subsystem."""
 
-import os
-import io
-import time
-import json
-import pickle
-import logging
-import requests
-import yaml
-from yaml import CSafeLoader as SafeLoader
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, Optional, List
+import json
+import logging
+import os
+import pickle
+import time
+from typing import Any, Dict, List, Optional
 
-from nosteam2steam.config import XML_FILE, YAML_FILE, XML_URL, YAML_URL, INDEX_DIR
+import requests
+
+from nosteam2steam.config import INDEX_DIR, XML_FILE, XML_URL, YAML_FILE, YAML_URL
 from nosteam2steam.identification.manifest_db import (
     GenericLazyMapping,
     InstallDirMapping,
@@ -96,19 +94,6 @@ def download_file(url: str, destination: str, force: bool = False) -> bool:
     except requests.RequestException as e:
         logger.error(f"Error downloading file {url}: {e}")
         return False
-
-
-def load_yaml_file(file_path: str) -> Optional[Dict]:
-    try:
-        with open(file_path, "rb") as f:
-            data = f.read()
-            try:
-                return yaml.load(io.BytesIO(data), Loader=SafeLoader)
-            except Exception:
-                return yaml.safe_load(data.decode("utf-8"))
-    except Exception as e:
-        logger.error(f"Error loading YAML: {str(e)[:200]}")
-        return None
 
 
 def load_index_from_file(file_path: str) -> Optional[Dict]:

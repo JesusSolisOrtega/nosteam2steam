@@ -1,12 +1,12 @@
 """Unit tests for path conversion from Windows/PCGW to Linux/Proton."""
 
-import tests.conftest  # noqa: F401
 import unittest
 
 from nosteam2steam.backup.path_converter import (
     PathConverter,
     transform_path_from_windows_to_proton,
 )
+import tests.conftest  # noqa: F401
 
 
 class TestPathConverter(unittest.TestCase):
@@ -54,8 +54,8 @@ class TestPathConverter(unittest.TestCase):
         self.assertNotIn("compatdata", str(result))
 
     def test_search_paths_case_insensitive(self):
-        import tempfile
         from pathlib import Path
+        import tempfile
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             # Create a path with different casing on disk: lowercase "my games" and "game"

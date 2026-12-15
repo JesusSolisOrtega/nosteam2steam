@@ -6,6 +6,10 @@ from nosteam2steam.identification.data_manager import (
     get_excluded_folders,
     load_user_selected_games,
 )
+from nosteam2steam.identification.folders import (
+    get_default_sync_folders,
+    get_sync_folders,
+)
 from nosteam2steam.identification.heuristics import (
     calculate_name_similarity,
     clean_executable_name,
@@ -34,11 +38,6 @@ from nosteam2steam.identification.manifests import (
     verify_and_download_files,
 )
 from nosteam2steam.identification.manual_adder import manual_add_game
-from nosteam2steam.identification.platform import PlatformDetector, PlatformResolver
-from nosteam2steam.identification.folders import (
-    get_default_sync_folders,
-    get_sync_folders,
-)
 from nosteam2steam.identification.paths import (
     is_64bit_system,
     is_steamos,
@@ -47,6 +46,7 @@ from nosteam2steam.identification.paths import (
     sort_launch_paths,
     supports_vulkan,
 )
+from nosteam2steam.identification.platform import PlatformDetector, PlatformResolver
 from nosteam2steam.identification.scanner import (
     DirectoryCache,
     explore_directory_tree,

@@ -303,7 +303,7 @@ def verify_and_create_missing_backup(
         return True
 
     if not game_data or not game_data.get("files"):
-        logger.debug(f"Juego {game_name} has no valid data")
+        logger.debug(f"Game {game_name} has no valid data")
         return False
 
     process_name = get_process_name(game_data)

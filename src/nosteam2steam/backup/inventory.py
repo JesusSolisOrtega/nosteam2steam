@@ -144,8 +144,9 @@ def _resolve_archive_metadata(
     current_size = file_stat.st_size
     cached_file_meta = cached_files.get(file_7z.name)
 
-    # Fast path: reuse cached metadata if mtime matches
-    if cached_folder and cached_file_meta and "original_path" in cached_file_meta:
+    # Fast path: reuse cached metadata if mtime matches (entries cached before FileType/
+    # ExcludeList were stored are re-read once)
+    if cached_folder and cached_file_meta and "original_path" in cached_file_meta and "FileType" in cached_file_meta:
         try:
             cached_dt = datetime.fromisoformat(cached_file_meta["modification_date"])
             if abs(cached_dt.timestamp() - current_mtime) < 1.0:
@@ -156,6 +157,8 @@ def _resolve_archive_metadata(
                         "original_path": cached_file_meta["original_path"],
                         "folder_save": cached_file_meta.get("folder_save", "true"),
                         "process_name": cached_folder.get("executable", ""),
+                        "FileType": cached_file_meta.get("FileType", ""),
+                        "ExcludeList": cached_file_meta.get("ExcludeList", ""),
                     },
                     "timestamp": current_mtime,
                     "size_bytes": cached_file_meta.get("size_bytes", current_size),
@@ -193,6 +196,8 @@ def _build_game_entry(
             b["file"]: {
                 "original_path": b["metadata"]["original_path"],
                 "folder_save": b["metadata"].get("folder_save", "true"),
+                "FileType": b["metadata"].get("FileType", ""),
+                "ExcludeList": b["metadata"].get("ExcludeList", ""),
                 "modification_date": datetime.fromtimestamp(b["timestamp"]).isoformat(),
                 "size_bytes": b.get("size_bytes", 0),
                 "has_registry": b.get("has_registry", False),

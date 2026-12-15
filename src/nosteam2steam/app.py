@@ -75,7 +75,7 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "-q",
         "--quiet",
         action="store_true",
-        help="Suppress graphical dialog notifications and progress prompts.",
+        help="Never open dialogs in CLI mode (conflicts are skipped and logged); in menu mode, hide summaries.",
     )
     parser.add_argument(
         "--migrate",
@@ -137,16 +137,35 @@ def show_main_menu() -> Optional[str]:
     )
 
 
+def _print_sync_report(report: Dict[str, Any]) -> None:
+    print(
+        f"Saves synchronized/verified: {report.get('synced', 0)} "
+        f"(uploaded {report.get('pushed', 0)}, restored {report.get('pulled', 0)}), "
+        f"new backups: {report.get('created', 0)}"
+    )
+    if report.get("conflicts"):
+        print("Conflicts left unresolved (run the save manager to decide): " + ", ".join(report["conflicts"]))
+    if report.get("failed"):
+        print("Errors (see log): " + ", ".join(sorted(set(report["failed"]))))
+
+
+def _run_save_sync() -> Dict[str, Any]:
+    try:
+        report = run_sync()
+    except Exception as e:
+        logger.error(f"Sync error: {e}", exc_info=True)
+        return {}
+    _print_sync_report(report)
+    return report
+
+
 def _run_cli_commands(args: argparse.Namespace) -> bool:
     """Executes headless command line tasks if corresponding flags are passed."""
     if args.sync:
         logger.info("Executing automated sync pipeline via CLI...")
         data_manager.main()
         shortcuts.main()
-        try:
-            run_sync()
-        except Exception as e:
-            logger.error(f"Sync error: {e}")
+        _run_save_sync()
         return True
 
     if args.add_games:
@@ -157,7 +176,7 @@ def _run_cli_commands(args: argparse.Namespace) -> bool:
 
     if args.sync_saves:
         logger.info("Executing save game synchronization via CLI...")
-        backup_manager.main()
+        _run_save_sync()
         return True
 
     if args.clean_config:
@@ -289,7 +308,7 @@ def _handle_menu_auto_sync(quiet: bool = False) -> None:
     res_shortcuts = shortcuts.main() or {}
     res_sync: Dict[str, Any] = {}
     try:
-        res_sync = run_sync() or {}
+        res_sync = run_sync(interactive=True) or {}
     except Exception as e:
         logger.error(f"Sync error: {e}")
 
@@ -308,6 +327,8 @@ def _handle_menu_auto_sync(quiet: bool = False) -> None:
             synced=res_sync.get("synced", 0),
             created=res_sync.get("created", 0),
         )
+        if res_sync.get("conflicts"):
+            summary_text += "\n\n" + _("Conflicts left for later: {names}", names=", ".join(res_sync["conflicts"]))
         ui.show_info(
             title=_("Synchronization Completed"),
             text=summary_text,

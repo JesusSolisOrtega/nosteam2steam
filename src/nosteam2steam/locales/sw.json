@@ -232,5 +232,13 @@
   "Storage Management": "Usimamizi wa Hifadhi",
   "Select a storage maintenance task:": "Chagua kazi ya utunzaji wa hifadhi:",
   "Settings and System Tools": "Mipangilio na Zana za Mfumo",
-  "Select a configuration or maintenance option:": "Chagua chaguo la usanidi au utunzaji:"
+  "Select a configuration or maintenance option:": "Chagua chaguo la usanidi au utunzaji:",
+  "Backup": "Nakala rudufu",
+  "Conflicts left for later: {names}": "Migongano iliyoahirishwa: {names}",
+  "Errors (see log): {names}": "Hitilafu (angalia kumbukumbu): {names}",
+  "Local save": "Hifadhi ya ndani",
+  "New backups created: {count}": "Nakala rudufu mpya zilizoundwa: {count}",
+  "Rollback failed. See the log for details.": "Imeshindwa kurejesha. Angalia kumbukumbu kwa maelezo.",
+  "Skip this game for now (decide later)": "Ruka mchezo huu kwa sasa (amua baadaye)",
+  "Synchronized/verified saves: {count}": "Hifadhi zilizolinganishwa/kuthibitishwa: {count}"
 }

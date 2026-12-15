@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from nosteam2steam.app import main as app_main
-from nosteam2steam.backup.manager import run_sync
 from nosteam2steam.backup.lost_saves import restore_lost_saves
+from nosteam2steam.backup.manager import run_sync
 from nosteam2steam.steam.shortcuts import main as shortcuts_main
 from nosteam2steam.steam.vdf_binary import load_shortcuts
 from nosteam2steam.user_state import UserStateDatabase
@@ -202,6 +202,7 @@ class TestE2EPipeline(unittest.TestCase):
     def test_e2e_storage_audit_and_reclamation_lifecycle(self):
         """Validates Stage 5 E2E lifecycle: storage audit, orphan prefix cleaning, and verified .bak purge."""
         import py7zr
+
         from nosteam2steam.steam.vdf_binary import write_object
         from nosteam2steam.storage import (
             OrphanPrefixInspector,

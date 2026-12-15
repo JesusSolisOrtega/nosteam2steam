@@ -232,5 +232,13 @@
   "Storage Management": "Xestión de almacenamento",
   "Select a storage maintenance task:": "Seleccione unha tarefa de mantemento de almacenamento:",
   "Settings and System Tools": "Axustes e ferramentas do sistema",
-  "Select a configuration or maintenance option:": "Seleccione unha opción de configuración ou mantemento:"
+  "Select a configuration or maintenance option:": "Seleccione unha opción de configuración ou mantemento:",
+  "Backup": "Copia de seguranza",
+  "Conflicts left for later: {names}": "Conflitos pendentes: {names}",
+  "Errors (see log): {names}": "Erros (ver rexistro): {names}",
+  "Local save": "Partida local",
+  "New backups created: {count}": "Copias novas creadas: {count}",
+  "Rollback failed. See the log for details.": "Non se puido reverter. Consulta o rexistro para máis detalles.",
+  "Skip this game for now (decide later)": "Omitir este xogo polo momento (decidir máis tarde)",
+  "Synchronized/verified saves: {count}": "Partidas sincronizadas/verificadas: {count}"
 }

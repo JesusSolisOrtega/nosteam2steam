@@ -1,4 +1,10 @@
-"""General-purpose utilities, cryptographic hashing, and execution wrappers."""
+"""Legacy save hashing.
+
+``compute_hash`` is the algorithm used by NoSteam2Steam <= 2.0.1 for sync records
+(archive *file* hash and sampled local directory hash). It is kept unchanged only so
+that those records can still be compared; new records use content hashes from
+:mod:`nosteam2steam.backup.saveset`.
+"""
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib

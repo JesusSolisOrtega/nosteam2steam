@@ -1,0 +1,295 @@
+"""Regression tests for the archive layer and the three-way sync engine.
+
+They cover the data-loss bugs of <= 2.0.1: append-mode updates restoring stale data,
+corrupted archives wiping the local save, subfolders being flattened and filters
+(FileType / ExcludeList) being ignored.
+"""
+
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import py7zr
+
+from nosteam2steam.backup.archive import (
+    LAYOUT_ELEMENT,
+    build_archive,
+    hash_archive_contents,
+    read_archive,
+    restore_archive,
+    xml_for_archive,
+)
+from nosteam2steam.backup.saveset import SaveSpec, hash_local_save
+from nosteam2steam.backup.sync import SyncAction, SyncOutcome, make_record, plan_sync, sync_save
+from nosteam2steam.utils import compute_hash
+
+META = {
+    "config_id": "cfg",
+    "game_name": "Game",
+    "process_name": "game.exe",
+    "original_path": "<winAppData>/Game",
+    "meta_path": "<winAppData>/Game",
+    "is_folder": True,
+    "os_code": 1,
+}
+
+
+def write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def tree(base: Path) -> dict:
+    return {
+        p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(base.rglob("*")) if p.is_file()
+    }
+
+
+class TempDirTestCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.local = self.tmp / "pfx" / "drive_c" / "users" / "steamuser" / "AppData" / "Roaming" / "Game"
+        self.archive = self.tmp / "backups" / "Game" / "Game.7z"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def spec(self, **kwargs) -> SaveSpec:
+        return SaveSpec.from_metadata(self.local, folder_save=kwargs.pop("folder_save", True), **kwargs)
+
+    def build(self, spec=None):
+        return build_archive(spec or self.spec(), self.archive, xml_for_archive(META))
+
+
+class TestArchiveRoundTrip(TempDirTestCase):
+    def test_create_update_restore_returns_latest_version(self):
+        write(self.local / "slot.sav", b"v1")
+        self.build()
+        for version in (b"v2", b"v3"):
+            write(self.local / "slot.sav", version)
+            self.build()
+
+        write(self.local / "slot.sav", b"local edit")
+        result = restore_archive(self.archive, self.spec(), take_snapshot=False)
+        self.assertTrue(result.success)
+        self.assertEqual((self.local / "slot.sav").read_bytes(), b"v3")
+
+        with py7zr.SevenZipFile(self.archive, "r") as z:
+            names = z.getnames()
+        self.assertEqual(sorted(names), ["_gbm_backup_metadata.xml", "slot.sav"], "no duplicated members")
+
+    def test_restore_mirrors_deleted_files_and_keeps_subfolders(self):
+        write(self.local / "a.sav", b"a")
+        write(self.local / "profiles" / "p1" / "b.sav", b"b")
+        self.build()
+
+        write(self.local / "stale.sav", b"created after the backup")
+        result = restore_archive(self.archive, self.spec(), take_snapshot=False)
+        self.assertTrue(result.success)
+        self.assertEqual(tree(self.local), {"a.sav": b"a", "profiles/p1/b.sav": b"b"})
+
+    def test_corrupted_archive_never_touches_local_save(self):
+        write(self.local / "precious.sav", b"keep me")
+        write(self.archive, b"7z\xbc\xaf\x27\x1c garbage")
+        result = restore_archive(self.archive, self.spec(), take_snapshot=False)
+        self.assertFalse(result.success)
+        self.assertEqual(tree(self.local), {"precious.sav": b"keep me"})
+
+    def test_failed_build_keeps_previous_archive(self):
+        write(self.local / "slot.sav", b"good")
+        self.build()
+        before = self.archive.read_bytes()
+
+        write(self.local / "slot.sav", b"newer")
+        with patch("nosteam2steam.backup.archive.hash_archive_contents", side_effect=OSError("disk error")):
+            with self.assertRaises(OSError):
+                self.build()
+        self.assertEqual(self.archive.read_bytes(), before)
+        self.assertEqual(list(self.archive.parent.glob(".*tmp*")), [], "temporary files are cleaned up")
+
+    def test_file_type_and_exclude_list_are_honoured(self):
+        write(self.local / "slot1.sav", b"1")
+        write(self.local / "sub" / "slot2.SAV", b"2")
+        write(self.local / "cache.tmp", b"x")
+        write(self.local / "logs" / "debug.sav", b"log")
+        spec = SaveSpec.from_metadata(self.local, folder_save=False, file_type="*.sav", exclude_list="logs")
+        self.build(spec)
+        with read_archive(self.archive) as contents:
+            self.assertEqual(sorted(contents.files), ["slot1.sav", "sub/slot2.SAV"])
+
+    def test_single_file_save_round_trip(self):
+        save = self.local / "settings.ini"
+        write(save, b"[cfg]")
+        spec = SaveSpec.from_metadata(save, folder_save=False)
+        self.build(spec)
+        save.write_bytes(b"changed")
+        self.assertTrue(restore_archive(self.archive, spec, take_snapshot=False).success)
+        self.assertEqual(save.read_bytes(), b"[cfg]")
+
+    def test_legacy_append_mode_archive_restores_newest_duplicate(self):
+        # <= 2.0.1 appended new members, leaving several copies of the same name.
+        write(self.archive, b"")
+        self.archive.unlink()
+        with py7zr.SevenZipFile(self.archive, "w") as z:
+            z.writestr(b"old", "slot.sav")
+        for content in (b"middle", b"newest"):
+            with py7zr.SevenZipFile(self.archive, "a") as z:
+                z.writestr(content, "slot.sav")
+        write(self.local / "slot.sav", b"local")
+        self.assertTrue(restore_archive(self.archive, self.spec(), take_snapshot=False).success)
+        self.assertEqual((self.local / "slot.sav").read_bytes(), b"newest")
+
+    def test_empty_files_are_preserved(self):
+        write(self.local / "empty.flag", b"")
+        write(self.local / "data.sav", b"d")
+        self.build()
+        (self.local / "empty.flag").unlink()
+        self.assertTrue(restore_archive(self.archive, self.spec(), take_snapshot=False).success)
+        self.assertTrue((self.local / "empty.flag").exists())
+
+    def test_restore_takes_snapshot_of_local_save(self):
+        from nosteam2steam.backup.snapshots import list_snapshots, restore_snapshot
+
+        write(self.local / "slot.sav", b"from backup")
+        self.build()
+        write(self.local / "slot.sav", b"local progress")
+        with patch("nosteam2steam.backup.snapshots.snapshots_root", return_value=self.tmp / "snapshots"):
+            self.assertTrue(restore_archive(self.archive, self.spec(), game_name="Game").success)
+            snapshots = list_snapshots("Game")
+            self.assertEqual(len(snapshots), 1)
+            self.assertTrue(restore_snapshot(snapshots[0]))
+        self.assertEqual((self.local / "slot.sav").read_bytes(), b"local progress")
+
+    def test_manifest_marks_new_layout(self):
+        write(self.local / "slot.sav", b"x")
+        self.build()
+        with read_archive(self.archive) as contents:
+            self.assertIn(LAYOUT_ELEMENT.encode(), contents.metadata_xml or b"")
+            self.assertEqual(contents.layout_version, "2")
+
+    def test_content_hash_matches_between_local_and_archive(self):
+        write(self.local / "a.sav", b"a")
+        write(self.local / "dir" / "b.sav", b"b")
+        result = self.build()
+        self.assertEqual(result.local_hash, result.archive_hash)
+        self.assertEqual(hash_local_save(self.spec()), hash_archive_contents(self.archive, self.spec()))
+
+        os.rename(self.local / "dir" / "b.sav", self.local / "dir" / "c.sav")
+        self.assertNotEqual(hash_local_save(self.spec()), result.local_hash, "renames change the hash")
+
+
+class TestPlanSync(unittest.TestCase):
+    def record(self, local, backup):
+        return {"hash_format": 2, "content_hash_local": local, "content_hash_backup": backup}
+
+    def test_decision_table(self):
+        rec = self.record("L0", "B0")
+        cases = [
+            ((None, None, rec), SyncAction.NOOP),
+            ((None, "B0", rec), SyncAction.PULL),
+            (("L0", None, rec), SyncAction.PUSH),
+            (("X", "X", rec), SyncAction.NOOP),
+            (("L1", "B0", rec), SyncAction.PUSH),
+            (("L0", "B1", rec), SyncAction.PULL),
+            (("L1", "B1", rec), SyncAction.CONFLICT),
+            (("L0", "B0", rec), SyncAction.NOOP),
+            (("L1", "B1", None), SyncAction.CONFLICT),
+        ]
+        for (local, backup, record), expected in cases:
+            self.assertEqual(plan_sync(local, backup, record).action, expected, (local, backup, record))
+
+    def test_legacy_records(self):
+        legacy = {"hash_backup": "old-b", "hash_local": "old-l"}
+        cases = [
+            ((False, False), SyncAction.PUSH),
+            ((True, False), SyncAction.PUSH),
+            ((False, True), SyncAction.PULL),
+            ((True, True), SyncAction.CONFLICT),
+        ]
+        for changes, expected in cases:
+            plan = plan_sync("L", "B", legacy, legacy_changes=lambda c=changes: c)
+            self.assertEqual(plan.action, expected, changes)
+
+
+class TestSyncSave(TempDirTestCase):
+    def run_sync(self, record, resolver=None):
+        return sync_save("Game", self.archive, self.spec(), META, record, resolver)
+
+    def test_push_then_pull_cycle(self):
+        write(self.local / "slot.sav", b"v1")
+        build = self.build()
+        record = {str(self.archive): make_record(None, "local", self.archive, build.local_hash, build.archive_hash)}
+
+        write(self.local / "slot.sav", b"v2 local")
+        self.assertEqual(self.run_sync(record).outcome, SyncOutcome.PUSHED)
+        self.assertEqual(self.run_sync(record).outcome, SyncOutcome.UNCHANGED)
+
+        # another device updates the backup
+        other = self.tmp / "other_device"
+        write(other / "slot.sav", b"v3 other device")
+        build_archive(SaveSpec.from_metadata(other, folder_save=True), self.archive, xml_for_archive(META))
+        self.assertEqual(self.run_sync(record).outcome, SyncOutcome.PULLED)
+        self.assertEqual((self.local / "slot.sav").read_bytes(), b"v3 other device")
+        self.assertEqual(self.run_sync(record).outcome, SyncOutcome.UNCHANGED)
+
+    def test_conflict_resolver_choice_is_applied(self):
+        write(self.local / "slot.sav", b"base")
+        build = self.build()
+        record = {str(self.archive): make_record(None, "local", self.archive, build.local_hash, build.archive_hash)}
+        other = self.tmp / "other"
+        write(other / "slot.sav", b"remote change")
+        build_archive(SaveSpec.from_metadata(other, folder_save=True), self.archive, xml_for_archive(META))
+        write(self.local / "slot.sav", b"local change")
+
+        seen = []
+        outcome = self.run_sync(record, resolver=lambda info: seen.append(info) or "local").outcome
+        self.assertEqual(outcome, SyncOutcome.PUSHED)
+        self.assertTrue(seen[0].local_changed and seen[0].backup_changed)
+        with read_archive(self.archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"local change")
+
+    def test_legacy_record_unchanged_rewrites_backup_from_local(self):
+        write(self.local / "slot.sav", b"synced")
+        self.build()
+        # Simulate a <= 2.0.1 archive holding stale data plus an old-style record.
+        with py7zr.SevenZipFile(self.archive, "a") as z:
+            z.writestr(b"stale", "slot.sav")
+        record = {
+            str(self.archive): {
+                "last_sync": "2026-01-01T00:00:00",
+                "hash_backup": compute_hash(self.archive),
+                "hash_local": compute_hash(self.local),
+            }
+        }
+        self.assertEqual(self.run_sync(record).outcome, SyncOutcome.PUSHED)
+        with read_archive(self.archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"synced")
+        self.assertEqual(record[str(self.archive)]["hash_format"], 2)
+
+    def test_cached_archive_hash_avoids_decompression(self):
+        write(self.local / "slot.sav", b"v1")
+        build = self.build()
+        record = {str(self.archive): make_record(None, "local", self.archive, build.local_hash, build.archive_hash)}
+        with patch("nosteam2steam.backup.sync.hash_archive_contents") as mock_hash:
+            self.assertEqual(self.run_sync(record).outcome, SyncOutcome.UNCHANGED)
+            mock_hash.assert_not_called()
+
+
+class TestCliSyncSaves(unittest.TestCase):
+    def test_sync_saves_flag_runs_headless_sync_instead_of_menu(self):
+        from nosteam2steam import app
+
+        report = {"synced": 1, "created": 0, "pushed": 0, "pulled": 0, "conflicts": ["Celeste"], "failed": []}
+        with patch("nosteam2steam.app.run_sync", return_value=report) as mock_sync, patch(
+            "nosteam2steam.backup.manager.show_sync_options_dialog"
+        ) as mock_menu:
+            app.main(["--sync-saves", "--quiet"])
+        mock_sync.assert_called_once_with()
+        mock_menu.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

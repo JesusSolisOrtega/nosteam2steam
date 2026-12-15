@@ -232,5 +232,13 @@
   "Storage Management": "स्टोरेज प्रबंधन",
   "Select a storage maintenance task:": "स्टोरेज रखरखाव कार्य चुनें:",
   "Settings and System Tools": "सेटिंग्स और सिस्टम टूल्स",
-  "Select a configuration or maintenance option:": "कॉन्फ़िगरेशन या रखरखाव विकल्प चुनें:"
+  "Select a configuration or maintenance option:": "कॉन्फ़िगरेशन या रखरखाव विकल्प चुनें:",
+  "Backup": "बैकअप",
+  "Conflicts left for later: {names}": "बाद के लिए छोड़े गए टकराव: {names}",
+  "Errors (see log): {names}": "त्रुटियाँ (लॉग देखें): {names}",
+  "Local save": "स्थानीय सेव",
+  "New backups created: {count}": "नए बैकअप बनाए गए: {count}",
+  "Rollback failed. See the log for details.": "रोलबैक विफल रहा। विवरण के लिए लॉग देखें।",
+  "Skip this game for now (decide later)": "अभी इस गेम को छोड़ें (बाद में तय करें)",
+  "Synchronized/verified saves: {count}": "सिंक/सत्यापित सेव: {count}"
 }

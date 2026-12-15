@@ -232,5 +232,13 @@
   "Storage Management": "إدارة التخزين",
   "Select a storage maintenance task:": "حدد مهمة صيانة التخزين:",
   "Settings and System Tools": "الإعدادات وأدوات النظام",
-  "Select a configuration or maintenance option:": "حدد خيار الإعداد أو الصيانة:"
+  "Select a configuration or maintenance option:": "حدد خيار الإعداد أو الصيانة:",
+  "Backup": "نسخة احتياطية",
+  "Conflicts left for later: {names}": "تعارضات مؤجلة: {names}",
+  "Errors (see log): {names}": "أخطاء (راجع السجل): {names}",
+  "Local save": "الحفظ المحلي",
+  "New backups created: {count}": "نسخ احتياطية جديدة: {count}",
+  "Rollback failed. See the log for details.": "فشل التراجع. راجع السجل لمزيد من التفاصيل.",
+  "Skip this game for now (decide later)": "تخطَّ هذه اللعبة الآن (قرر لاحقًا)",
+  "Synchronized/verified saves: {count}": "عمليات الحفظ المتزامنة/المتحقق منها: {count}"
 }

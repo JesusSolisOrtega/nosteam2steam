@@ -1,6 +1,8 @@
 import os
 import re
+import unittest
 from unittest.mock import patch
+
 import pytest
 
 from nosteam2steam import i18n
@@ -272,3 +274,26 @@ class TestLazyLoadingAndResourceResolution:
         resolved = i18n.get_locale_file_path("xx")
         assert resolved == test_json
 
+
+
+class TestCatalogCompleteness(unittest.TestCase):
+    def test_every_ui_string_is_translated_in_every_catalog(self):
+        import ast
+        import json
+        from pathlib import Path
+
+        pkg = Path(__file__).resolve().parents[1] / "src" / "nosteam2steam"
+        keys = set()
+        for source in pkg.rglob("*.py"):
+            for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+                if (
+                    isinstance(node, ast.Call)
+                    and getattr(node.func, "id", None) == "_"
+                    and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    keys.add(node.args[0].value)
+        for catalog in sorted((pkg / "locales").glob("*.json")):
+            missing = sorted(keys - set(json.loads(catalog.read_text(encoding="utf-8"))))
+            self.assertEqual(missing, [], f"{catalog.name} lacks translations")

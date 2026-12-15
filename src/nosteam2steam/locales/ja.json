@@ -232,5 +232,13 @@
   "Storage Management": "ストレージ管理",
   "Select a storage maintenance task:": "ストレージメンテナンスタスクを選択してください：",
   "Settings and System Tools": "設定とシステムツール",
-  "Select a configuration or maintenance option:": "設定またはメンテナンスのオプションを選択してください："
+  "Select a configuration or maintenance option:": "設定またはメンテナンスのオプションを選択してください：",
+  "Backup": "バックアップ",
+  "Conflicts left for later: {names}": "保留中の競合: {names}",
+  "Errors (see log): {names}": "エラー (ログを参照): {names}",
+  "Local save": "ローカルのセーブ",
+  "New backups created: {count}": "新しく作成されたバックアップ: {count}",
+  "Rollback failed. See the log for details.": "ロールバックに失敗しました。詳細はログを確認してください。",
+  "Skip this game for now (decide later)": "今はこのゲームをスキップ (後で決める)",
+  "Synchronized/verified saves: {count}": "同期/確認済みのセーブ: {count}"
 }

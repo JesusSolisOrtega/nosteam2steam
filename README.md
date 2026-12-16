@@ -35,7 +35,7 @@
   - Translates Windows environment paths (`<winAppData>`, `<winDocuments>`, etc.) and Linux native paths (`<xdgDataHome>`, `<xdgConfigHome>`) using case-insensitive path resolution on *ext4*.
   - Windows registry save support (`<winRegistry>`) via extraction and merge of Proton prefix `user.reg` and `system.reg` hives.
   - Honors GBM `FolderSave`, `FileType` and `ExcludeList` and keeps subfolders, so archives stay compatible with Game Backup Monitor.
-  - Archives are never modified in place: each update is written to a temporary file, verified (CRC + content hash) and only then replaces the backup. The last three versions are kept (`.7z.bak`, `.7z.bak.2`, `.7z.bak.3`).
+  - Archives are never modified in place: each update is written to a temporary file, verified (CRC + content hash) and only then replaces the backup. The previous version is kept as `.7z.bak`, and temporary files are written outside the backups folder so Syncthing never sees half-written archives.
   - Restores decompress into a staging area first and take a snapshot of the local save, so a damaged backup or a wrong choice never destroys local progress.
 - **Unified SQLite State Engine:** High-performance ACID storage with Write-Ahead Logging (WAL) and schema migrations (`user_state.sqlite3`), centralizing game definitions, shortcut mappings, save inventories, unmatched candidate queues, and synchronization logs with automatic migration from legacy JSON.
 - **Storage Metrics & Abandoned Proton Prefix Reclamation:** Audits disk consumption across backup folders and Proton prefixes; safely cleans orphan `compatdata` prefixes with comprehensive multi-account, native Steam, and shortcut protections.
@@ -118,7 +118,7 @@ When executed, NoSteam2Steam displays the main graphical menu with the following
 Dedicated to save game lifecycle operations:
 1. **Synchronize Saves:** Compares content hashes (BLAKE2b) of the local save and the backup with the last sync record, copies whichever side changed and asks only when both changed.
 2. **Restore Lost Saves:** Discovers save files across unindexed or historical Proton prefixes and restores them.
-3. **Rollback Backup to Previous Snapshot:** Restores one of the previous backup versions (`.bak`, `.bak.2`, `.bak.3`) or a snapshot of the local save taken before a restore.
+3. **Rollback Backup to Previous Snapshot:** Restores the previous backup version (`.bak`) or a snapshot of the local save taken before a restore.
 4. **Select Backup Directory:** Configures custom or default backup repository paths.
 5. **Back:** Returns to the main menu.
 

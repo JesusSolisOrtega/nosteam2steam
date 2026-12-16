@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A race in parallel archive extraction could mix up files from archives with several 7z blocks.
 
 ### Changed
-- Keeps three previous versions of each backup (`.bak`, `.bak.2`, `.bak.3`); the rollback menu also lists local-save snapshots.
+- Keeps the previous version of each backup (`.bak`) and writes temporary files outside the synced backups folder; the rollback menu also lists local-save snapshots.
 - Artwork downloads reuse HTTP connections and remember missing images for a week; the "updated artwork" count only counts games that received new files.
 - Importing the package has no side effects: directories, logging and the one-shot legacy migration are set up by the application entry point. Logging goes to a single rotating log file.
 - Headless dialog backend (`NOSTEAM2STEAM_DIALOG=none`, implied by `--quiet` with CLI flags): no dialog is ever spawned.

@@ -159,9 +159,10 @@ class TestBackup(unittest.TestCase):
                 make_archive(source_dir, archive, meta)
 
             versions = list_versions(archive)
-            self.assertEqual([v.name for v in versions], [archive.name + ".bak", archive.name + ".bak.2", archive.name + ".bak.3"])
+            self.assertEqual([v.name for v in versions], [archive.name + ".bak"])
+            self.assertEqual(sorted(p.name for p in archive.parent.iterdir()), [archive.name, archive.name + ".bak"])
 
-            expected = {versions[0]: b"version 4", versions[1]: b"version 3", versions[2]: b"version 2", archive: b"version 5"}
+            expected = {versions[0]: b"version 4", archive: b"version 5"}
             for path, content in expected.items():
                 restored = tmp_path / f"restored_{path.name}"
                 self.assertTrue(extract_archive(path, restored, is_folder=True))

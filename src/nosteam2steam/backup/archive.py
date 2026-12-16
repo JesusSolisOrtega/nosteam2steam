@@ -3,9 +3,10 @@
 Guarantees:
 
 * Archives are never modified in place. Every write builds a complete archive in a
-  temporary file, verifies it, rotates the previous version (``.bak``, ``.bak.2``,
-  ``.bak.3``) and only then atomically replaces the target. A failure leaves the
-  existing archive untouched.
+  temporary file, verifies it, keeps a copy of the previous archive (``.bak``) and only
+  then atomically replaces the target. A failure leaves the existing archive untouched.
+  Temporary files live in the application's data directory when it is on the same
+  filesystem, so half-written archives never appear in a Syncthing-shared folder.
 * Reading an archive keeps the newest copy of entries that appear more than once
   (archives updated in append mode by versions <= 2.0.1).
 * Restoring extracts into a staging directory first. The local save is only touched
@@ -15,6 +16,7 @@ Guarantees:
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+import errno
 import itertools
 import logging
 import os
@@ -45,7 +47,11 @@ from nosteam2steam.backup.saveset import (
 
 logger = logging.getLogger(__name__)
 
-BACKUP_VERSIONS_TO_KEEP = 3
+# One previous version (``.bak``), as in 2.0.1. The backups folder is usually shared with
+# Syncthing, and every extra version is one more file to transfer on each update and one
+# more chance of a sync conflict. Local saves are additionally protected by pre-restore
+# snapshots (backup/snapshots.py), which stay on the device.
+BACKUP_VERSIONS_TO_KEEP = 1
 LAYOUT_VERSION = "2"
 LAYOUT_ELEMENT = "NoSteam2SteamLayout"
 UPDATED_BY = "NoSteam2Steam"
@@ -54,6 +60,8 @@ PathLike = Union[str, Path]
 
 __all__ = [
     "BACKUP_VERSIONS_TO_KEEP",
+    "install_file",
+    "staging_file_for",
     "SYNC_CONFLICT_MARKER",
     "is_sync_conflict_copy",
     "ArchiveContents",
@@ -140,6 +148,48 @@ def _fsync_directory(directory: Path) -> None:
         pass
     finally:
         os.close(fd)
+
+
+def staging_file_for(target: Path) -> Path:
+    """Temporary path from which ``target`` can later be atomically replaced.
+
+    Prefers :func:`staging_root`, which keeps half-written files out of synced folders.
+    Falls back to a hidden sibling of ``target`` when the two are on different
+    filesystems, since ``os.replace`` cannot cross filesystems.
+    """
+    name = f".{target.name}.tmp_{uuid.uuid4().hex[:12]}"
+    root = staging_root()
+    try:
+        if os.stat(root).st_dev == os.stat(target.parent).st_dev:
+            return root / name
+    except OSError:
+        pass
+    return target.with_name(name)
+
+
+def install_file(staged: Path, target: Path) -> None:
+    """Flushes ``staged`` to disk and atomically moves it over ``target``.
+
+    If the rename crosses mount points (EXDEV, e.g. a bind mount of the same disk), the
+    file is first copied next to ``target`` and renamed from there.
+    """
+    with open(staged, "rb") as handle:
+        os.fsync(handle.fileno())
+    try:
+        os.replace(staged, target)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        sibling = target.with_name(f".{target.name}.tmp_{uuid.uuid4().hex[:12]}")
+        try:
+            shutil.copyfile(staged, sibling)
+            with open(sibling, "rb") as handle:
+                os.fsync(handle.fileno())
+            os.replace(sibling, target)
+        finally:
+            sibling.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+    _fsync_directory(target.parent)
 
 
 def staging_root() -> Path:
@@ -247,10 +297,10 @@ def rotate_versions(archive_path: PathLike, keep: int = BACKUP_VERSIONS_TO_KEEP)
         if current.exists():
             os.replace(current, _version_path(archive, index + 1))
     newest = _version_path(archive, 1)
-    staging = newest.with_name(f".{newest.name}.tmp_{uuid.uuid4().hex[:8]}")
+    staging = staging_file_for(newest)
     try:
         shutil.copy2(archive, staging)
-        os.replace(staging, newest)
+        install_file(staging, newest)
     finally:
         staging.unlink(missing_ok=True)
     return newest
@@ -446,7 +496,7 @@ def build_archive(
         raise OSError(f"Insufficient free storage in {archive.parent} for {archive.name}")
 
     archive.parent.mkdir(parents=True, exist_ok=True)
-    temp_archive = archive.with_name(f".{archive.name}.tmp_{uuid.uuid4().hex}")
+    temp_archive = staging_file_for(archive)
     try:
         with py7zr.SevenZipFile(temp_archive, mode="w") as z:
             for save_file in files:
@@ -462,8 +512,7 @@ def build_archive(
 
         if rotate:
             rotate_versions(archive)
-        os.replace(temp_archive, archive)
-        _fsync_directory(archive.parent)
+        install_file(temp_archive, archive)
     finally:
         temp_archive.unlink(missing_ok=True)
 

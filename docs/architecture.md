@@ -307,7 +307,7 @@ Every archive also contains `_gbm_backup_metadata.xml`. Archives written by 2.1+
 
 ```
 [Write]   local save set ──> .<name>.7z.tmp_<uuid> ──> decompress + CRC check + content hash
-          ──> copy <name>.7z → .bak (older: .bak → .bak.2 → .bak.3) ──> os.replace(tmp, <name>.7z) ──> fsync(dir)
+          ──> copy <name>.7z → .bak ──> os.replace(tmp, <name>.7z) ──> fsync(dir)
 
 [Restore] <name>.7z ──> staging dir (CRC-checked) ──> snapshot of the local save ──> per-file atomic copy
           ──> remove local files absent from a layout-2 archive ──> merge registry section
@@ -315,7 +315,7 @@ Every archive also contains `_gbm_backup_metadata.xml`. Archives written by 2.1+
 
 1. **Disk-space guard:** `build_archive` sums the save files and checks `required + 50 MB` free space on the destination before compressing.
 2. **Staged writes:** archives are never modified in place (no append mode). A new archive is written to a temporary file, decompressed again to verify every CRC and to compute its content hash, and only then replaces the target with `os.replace`. Any failure leaves the previous archive untouched.
-3. **Versions:** the previous archive is *copied* to `<name>.7z.bak` (older versions shift to `.bak.2` and `.bak.3`), so the primary archive exists at every moment. `rollback_backup` restores any version and keeps the replaced archive as the newest `.bak`, so a rollback can be undone.
+3. **Versions:** the previous archive is *copied* to `<name>.7z.bak`, so the primary archive exists at every moment. Only one version is kept (`BACKUP_VERSIONS_TO_KEEP`): the backups folder is usually shared through Syncthing, where each extra version means more transfers and more chances of conflict; local saves are also covered by pre-restore snapshots. Staged files are created in the application's `tmp` directory when it is on the same filesystem (`staging_file_for` / `install_file`), so no half-written file ever appears in the synced folder. `rollback_backup` restores any version and keeps the replaced archive as the newest `.bak`, so a rollback can be undone.
 4. **Safe restore:** `restore_archive` decompresses into a staging directory under the data directory first. A damaged archive aborts before the local save is touched. Before overwriting, a **snapshot** of the current local save is stored in `~/.local/share/noSteam2Steam/snapshots/<game>/` (last 5 per game); if the snapshot cannot be written the restore is aborted.
 5. **Old archives:** archives updated in append mode by ≤ 2.0.1 may contain the same member several times; readers keep the newest copy. Their local files are never deleted on restore (no layout-2 marker).
 6. **Rollback menu:** *Save Manager → Rollback* lists archive versions and local-save snapshots.

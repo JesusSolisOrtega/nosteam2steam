@@ -455,5 +455,58 @@ class TestSyncthingConflictCopies(TestInventoryFreshness):
         self.assertEqual(list_rollback_candidates(self.backups), [archive])
 
 
+class TestStagingOutsideSyncedFolder(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.stage = self.tmp / "app-tmp"
+        self.stage.mkdir()
+        patcher = patch("nosteam2steam.backup.archive.staging_root", return_value=self.stage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_archive_is_staged_in_app_dir_and_folder_only_holds_final_files(self):
+        from nosteam2steam.backup import archive as archive_module
+
+        staged_paths = []
+        real_install = archive_module.install_file
+
+        def spy(staged, target):
+            staged_paths.append(Path(staged))
+            real_install(staged, target)
+
+        write(self.local / "slot.sav", b"v1")
+        with patch.object(archive_module, "install_file", side_effect=spy):
+            self.build()
+            write(self.local / "slot.sav", b"v2")
+            self.build()
+
+        self.assertTrue(staged_paths)
+        self.assertTrue(all(p.parent == self.stage for p in staged_paths))
+        self.assertEqual(sorted(p.name for p in self.archive.parent.iterdir()), ["Game.7z", "Game.7z.bak"])
+        self.assertEqual(list(self.stage.iterdir()), [])
+
+    def test_cross_mount_rename_falls_back_to_a_sibling_copy(self):
+        import errno
+
+        real_replace = os.replace
+        calls = []
+
+        def replace(src, dst):
+            calls.append(Path(src))
+            if Path(src).parent == self.stage:
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            return real_replace(src, dst)
+
+        write(self.local / "slot.sav", b"v1")
+        with patch("os.replace", side_effect=replace):
+            self.build()
+
+        with read_archive(self.archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"v1")
+        self.assertTrue(any(p.parent == self.archive.parent for p in calls))
+        self.assertEqual(list(self.stage.iterdir()), [])
+        self.assertEqual([p.name for p in self.archive.parent.iterdir()], ["Game.7z"])
+
+
 if __name__ == "__main__":
     unittest.main()

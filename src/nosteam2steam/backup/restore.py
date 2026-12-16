@@ -7,9 +7,11 @@ import shutil
 from typing import Any, Callable, Dict, List, Optional, Union
 
 from nosteam2steam.backup.archive import (
+    install_file,
     is_sync_conflict_copy,
     list_versions,
     rotate_versions,
+    staging_file_for,
     verify_archive_integrity,
 )
 
@@ -150,12 +152,12 @@ def rollback_backup(game_backup_path: Union[str, Path], version: Optional[Union[
         logger.error(f"Previous version {source.name} is damaged; rollback aborted")
         return False
 
-    staged = target.with_name(f".{target.name}.rollback_tmp")
+    staged = staging_file_for(target)
     try:
         shutil.copy2(source, staged)
         if target.exists():
             rotate_versions(target)
-        staged.replace(target)
+        install_file(staged, target)
         logger.info(f"Rolled back {target.name} to {source.name}")
         return True
     except OSError as e:

@@ -1,8 +1,8 @@
 # NoSteam2Steam
 
 <p align="center">
-  <a href="https://github.com/JesusSolisOrtega/NoSteam2Steam/releases/latest">
-    <img src="https://img.shields.io/github/v/release/JesusSolisOrtega/NoSteam2Steam?color=blue&style=flat-square" alt="Latest Release">
+  <a href="https://github.com/JesusSolisOrtega/nosteam2steam/releases/latest">
+    <img src="https://img.shields.io/github/v/release/JesusSolisOrtega/nosteam2steam?color=blue&style=flat-square" alt="Latest Release">
   </a>
   <img src="https://img.shields.io/badge/Platform-SteamOS%20%7C%20Linux-informational?style=flat-square" alt="Platform">
   <img src="https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square" alt="Python Version">
@@ -30,12 +30,13 @@
   - Detects and assigns the highest available Proton or GE-Proton compatibility layer across system-wide and user directories.
 - **Save Game Backup and Synchronization:**
   - Full compatibility with the Game Backup Monitor (GBM) `.7z` archive format.
-  - Bidirectional synchronization between local save directories and a centralized backup folder.
+  - Three-way synchronization between local saves and a centralized backup folder: only the side that changed since the last sync is copied; when both changed, you decide (or, in headless mode, the game is skipped and reported). Nothing is overwritten silently.
   - Discovers save prefixes across all storage drives and secondary Steam libraries registered in `libraryfolders.vdf`.
   - Translates Windows environment paths (`<winAppData>`, `<winDocuments>`, etc.) and Linux native paths (`<xdgDataHome>`, `<xdgConfigHome>`) using case-insensitive path resolution on *ext4*.
   - Windows registry save support (`<winRegistry>`) via extraction and merge of Proton prefix `user.reg` and `system.reg` hives.
-  - Archive block decompression and CRC integrity verification prior to rotating and committing `.7z` backups.
-  - Atomic archive writes and backup rotation (`.7z.bak`) to prevent file corruption.
+  - Honors GBM `FolderSave`, `FileType` and `ExcludeList` and keeps subfolders, so archives stay compatible with Game Backup Monitor.
+  - Archives are never modified in place: each update is written to a temporary file, verified (CRC + content hash) and only then replaces the backup. The last three versions are kept (`.7z.bak`, `.7z.bak.2`, `.7z.bak.3`).
+  - Restores decompress into a staging area first and take a snapshot of the local save, so a damaged backup or a wrong choice never destroys local progress.
 - **Unified SQLite State Engine:** High-performance ACID storage with Write-Ahead Logging (WAL) and schema migrations (`user_state.sqlite3`), centralizing game definitions, shortcut mappings, save inventories, unmatched candidate queues, and synchronization logs with automatic migration from legacy JSON.
 - **Storage Metrics & Abandoned Proton Prefix Reclamation:** Audits disk consumption across backup folders and Proton prefixes; safely cleans orphan `compatdata` prefixes with comprehensive multi-account, native Steam, and shortcut protections.
 - **Cryptographically Verified Snapshot Purge:** Validates primary `.7z` CRC32 checksums before allowing deletion of redundant `.bak` snapshots, freeing storage safely.
@@ -51,7 +52,7 @@
 
 No installation or configuration of Python packages is required. The standalone executable bundles all runtime dependencies (`py7zr`, `vdf`, `pefile`, etc.):
 
-1. Download the latest `noSteam2Steam.bin` from the [Releases](https://github.com/JesusSolisOrtega/NoSteam2Steam/releases/latest) page.
+1. Download the latest `noSteam2Steam.bin` from the [Releases](https://github.com/JesusSolisOrtega/nosteam2steam/releases/latest) page.
 2. Place the file in your preferred directory (for example, on your `~/Desktop`).
 3. Grant execution permissions:
    ```bash
@@ -71,8 +72,8 @@ No installation or configuration of Python packages is required. The standalone 
 If you prefer an automated setup that copies files to `~/Games/noSteam2Steam` and creates a `.desktop` shortcut on your Desktop:
 
 ```bash
-git clone https://github.com/JesusSolisOrtega/NoSteam2Steam.git
-cd NoSteam2Steam
+git clone https://github.com/JesusSolisOrtega/nosteam2steam.git
+cd nosteam2steam
 chmod +x installer.sh
 ./installer.sh
 ```
@@ -82,8 +83,8 @@ chmod +x installer.sh
 ### Option 3: From Source (For Developers)
 
 ```bash
-git clone https://github.com/JesusSolisOrtega/NoSteam2Steam.git
-cd NoSteam2Steam
+git clone https://github.com/JesusSolisOrtega/nosteam2steam.git
+cd nosteam2steam
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
@@ -115,9 +116,9 @@ When executed, NoSteam2Steam displays the main graphical menu with the following
 
 ##### Save Manager (Option 4)
 Dedicated to save game lifecycle operations:
-1. **Synchronize Saves:** Evaluates timestamps and SHA-256 hashes to synchronize local save files with the backup repository.
+1. **Synchronize Saves:** Compares content hashes (BLAKE2b) of the local save and the backup with the last sync record, copies whichever side changed and asks only when both changed.
 2. **Restore Lost Saves:** Discovers save files across unindexed or historical Proton prefixes and restores them.
-3. **Rollback Backup to Previous Snapshot:** Reverts a game's backup archive to its prior `.bak` snapshot.
+3. **Rollback Backup to Previous Snapshot:** Restores one of the previous backup versions (`.bak`, `.bak.2`, `.bak.3`) or a snapshot of the local save taken before a restore.
 4. **Select Backup Directory:** Configures custom or default backup repository paths.
 5. **Back:** Returns to the main menu.
 
@@ -142,7 +143,8 @@ Dedicated to application environment configuration:
 For automated tasks, headless execution, or scheduling via `cron` or `systemd`, NoSteam2Steam supports direct CLI parameters:
 
 ```bash
-# Run full automated scan, shortcut registration, and save sync without GUI prompts
+# Run full automated scan, shortcut registration, and save sync without any dialog
+# (save conflicts are skipped and listed; resolve them later from the Save Manager)
 ./noSteam2Steam.bin --sync --quiet
 
 # Add games and artwork to Steam without syncing saves
@@ -166,7 +168,7 @@ For automated tasks, headless execution, or scheduling via `cron` or `systemd`, 
 | :--- | :--- |
 | `--sync`, `--auto` | Executes full pipeline: discovers games, updates shortcuts, and synchronizes saves. |
 | `--add-games` | Scans directories and registers shortcuts and artwork without touching save backups. |
-| `--sync-saves` | Synchronizes save files with the backup folder without directory scanning. |
+| `--sync-saves` | Synchronizes save files with the backup folder without directory scanning and prints a summary. |
 | `--storage-audit` | Audits and outputs storage consumption across backups, snapshots, and Proton prefixes. |
 | `--inspect-orphans` | Scans and lists unreferenced Proton `compatdata` directories without making changes. |
 | `--clean-orphans` | Safely prompts and reclaims disk space from verified orphan Proton prefixes. |
@@ -176,11 +178,11 @@ For automated tasks, headless execution, or scheduling via `cron` or `systemd`, 
 | `--clean-config` | Clears local game configurations non-interactively. |
 | `--install-desktop` | Installs standard XDG desktop entry to application launcher and desktop. |
 | `--uninstall-desktop` | Removes installed XDG desktop entries. |
-| `-q`, `--quiet` | Suppresses graphical dialog notifications, logging progress directly to standard output. |
+| `-q`, `--quiet` | With CLI flags: never opens a dialog (conflicts are skipped and reported, Steam is not closed). In the menu: hides the summary dialogs. |
 | `--lang`, `--language` | Specifies interface language (`en`, `es`, `gl`, `eu`, `ca`, `de`, `fr`, `it`, `pt`, `ru`, `tr`, `ko`, `ar`, `id`, `sw`, `hi`, `ur`, `zh`, `ja`). |
 
 > [!IMPORTANT]
-> Steam must be completely closed before modifying `shortcuts.vdf`. NoSteam2Steam detects if Steam is currently running and provides a prompt to close it gracefully to avoid file-locking conflicts.
+> Steam must be completely closed before modifying `shortcuts.vdf`. NoSteam2Steam detects if Steam is currently running and offers to close it gracefully (in SteamOS Game Mode and in `--quiet` runs it only warns). Only shortcuts created by NoSteam2Steam are ever removed, and never while their drive (SD card, USB disk) is unplugged.
 
 ---
 

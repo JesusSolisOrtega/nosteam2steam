@@ -6,7 +6,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from nosteam2steam.backup.archive import BuildResult, NothingToArchiveError, build_archive, xml_for_archive
+from nosteam2steam.backup.archive import (
+    BuildResult,
+    NothingToArchiveError,
+    build_archive,
+    verify_archive_integrity,
+    xml_for_archive,
+)
 from nosteam2steam.backup.configs import (
     assign_os_code,
     generate_config_id,
@@ -23,6 +29,7 @@ from nosteam2steam.config import STEAMDECK_PATH, get_backups_directory
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "ExistingBackupError",
     "generate_config_id",
     "assign_os_code",
     "is_empty_folder",
@@ -123,7 +130,23 @@ def _prefix_dir_for(game_data: Optional[Dict[str, Any]]) -> Optional[Path]:
     return drive_c.parent if drive_c else None
 
 
+class ExistingBackupError(RuntimeError):
+    """Raised instead of overwriting an intact archive while creating a "missing" backup.
+
+    A game is only treated as having no backup when it is absent from the inventory. If an
+    archive is nevertheless on disk (for example it was just synced from another device),
+    writing the local save over it would discard the other device's progress.
+    """
+
+    def __init__(self, archive: Path):
+        super().__init__(f"An intact backup already exists at {archive}")
+        self.archive = archive
+
+
 def _write_backup(spec: SaveSpec, archive: Path, metadata: Dict[str, Any]) -> BuildResult:
+    # A damaged archive may be replaced: build_archive keeps it as the previous version.
+    if archive.exists() and verify_archive_integrity(archive):
+        raise ExistingBackupError(archive)
     return build_archive(spec, archive, xml_for_archive(metadata))
 
 
@@ -226,6 +249,8 @@ def create_backup_from_gbm(game_name, gbm_config, backup_root_dir, game_data=Non
             "local_hash": result.local_hash,
             "archive_hash": result.archive_hash,
         }
+    except ExistingBackupError:
+        raise
     except NothingToArchiveError as e:
         logger.warning(f"No save files for {game_name}: {e}")
         return None
@@ -291,7 +316,11 @@ def _ensure_game_files(game_name: str, game_data: Any) -> Any:
 def verify_and_create_missing_backup(
     game_name, game_mapping, inventory, record=None, alternative_appids=None
 ):
-    """Verifies existing backup state and creates backup if absent from inventory."""
+    """Verifies existing backup state and creates backup if absent from inventory.
+
+    Raises :class:`ExistingBackupError` when the inventory is outdated and the archive that
+    would be created already exists.
+    """
     if game_name in inventory:
         logger.debug(f"Game {game_name} already in inventory")
         return False
@@ -327,6 +356,8 @@ def verify_and_create_missing_backup(
             _store_record(record, game_name, result, "Ludusavi")
             successes += 1
             logger.info(f"Backup created: {result['backup_file']} from {config_save['physical_path']}")
+        except ExistingBackupError:
+            raise
         except NothingToArchiveError as e:
             logger.info(f"Nothing to back up for {game_name}: {e}")
         except Exception as e:

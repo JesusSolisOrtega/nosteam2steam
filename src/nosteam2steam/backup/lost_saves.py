@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from nosteam2steam.backup.creator import verify_and_create_missing_backup
+from nosteam2steam.backup.creator import ExistingBackupError, verify_and_create_missing_backup
 from nosteam2steam.backup.inventory import generate_games_inventory, load_games_backup_inventory, load_games_mapping
 from nosteam2steam.config import get_backups_directory
 from nosteam2steam.ui import with_progress
@@ -87,9 +87,13 @@ def restore_game_saves(
         current_appid = games_mapping.get(game_name, {}).get("app_id_short", "") if isinstance(games_mapping, dict) else ""
         alternative_appids = _get_alternative_appids(current_appid, games_mapping)
 
-    return verify_and_create_missing_backup(
-        game_name, games_mapping, inventory, alternative_appids=alternative_appids
-    )
+    try:
+        return verify_and_create_missing_backup(
+            game_name, games_mapping, inventory, alternative_appids=alternative_appids
+        )
+    except ExistingBackupError as e:
+        logger.warning(f"Not recovering {game_name} from an old prefix: {e}")
+        return False
 
 
 def _restore_via_historical(

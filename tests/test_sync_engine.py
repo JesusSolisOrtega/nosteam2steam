@@ -356,5 +356,63 @@ class TestInventoryFreshness(TempDirTestCase):
         regenerate.assert_called_once()
 
 
+class TestMissingBackupCreation(TempDirTestCase):
+    """Creating a "missing" backup must never overwrite an intact archive already on disk."""
+
+    def create(self):
+        from nosteam2steam.backup.creator import create_backup_gbm
+
+        config_save = {
+            "physical_path": str(self.local),
+            "original_path": "<winAppData>/Game",
+            "meta_path": "<winAppData>/Game",
+        }
+        with patch("nosteam2steam.backup.creator._record_gbm_history"):
+            return create_backup_gbm("Game", config_save, "game.exe", self.tmp / "backups")
+
+    def test_intact_archive_is_not_overwritten(self):
+        from nosteam2steam.backup.creator import ExistingBackupError
+
+        write(self.local / "slot.sav", b"other device progress")
+        archive = Path(self.create()["backup_file"])
+        before = archive.read_bytes()
+
+        write(self.local / "slot.sav", b"older local save")
+        with self.assertRaises(ExistingBackupError):
+            self.create()
+        self.assertEqual(archive.read_bytes(), before)
+
+    def test_damaged_archive_is_replaced_and_kept_as_previous_version(self):
+        write(self.local / "slot.sav", b"v1")
+        archive = Path(self.create()["backup_file"])
+        archive.write_bytes(b"truncated")
+
+        self.create()
+        with read_archive(archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"v1")
+        self.assertEqual(Path(f"{archive}.bak").read_bytes(), b"truncated")
+
+    def test_run_sync_rebuilds_outdated_inventory_and_syncs_instead(self):
+        from nosteam2steam.backup import manager
+        from nosteam2steam.backup.creator import ExistingBackupError
+
+        game = {"Game": {"app_id_short": "123"}}
+        with patch.object(manager, "load_games_mapping", return_value=game), patch.object(
+            manager, "load_games_backup_inventory", return_value={}
+        ), patch.object(manager, "load_sync_record", return_value={}), patch.object(
+            manager, "save_sync_record"
+        ), patch.object(
+            manager, "verify_and_create_missing_backup", side_effect=ExistingBackupError(self.archive)
+        ), patch.object(
+            manager, "generate_games_inventory", return_value={"Game": [{}]}
+        ) as rebuild, patch.object(manager, "_sync_game") as sync_game:
+            report = manager.run_sync(backups_path=self.tmp / "backups", interactive=False)
+
+        rebuild.assert_called_once()
+        sync_game.assert_called_once()
+        self.assertEqual(report["created"], 0)
+        self.assertEqual(report["failed"], [])
+
+
 if __name__ == "__main__":
     unittest.main()

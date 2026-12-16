@@ -291,5 +291,70 @@ class TestCliSyncSaves(unittest.TestCase):
         mock_menu.assert_not_called()
 
 
+
+class TestInventoryFreshness(TempDirTestCase):
+    """The cached inventory must notice archives that arrive from another device."""
+
+    def setUp(self):
+        super().setUp()
+        from nosteam2steam.user_state import UserStateDatabase
+
+        self.db = UserStateDatabase(str(self.tmp / "state.sqlite3"), auto_migrate=False)
+        self.backups = self.tmp / "backups"
+        patcher = patch("nosteam2steam.backup.inventory.get_backups_directory", return_value=self.backups)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def tearDown(self):
+        self.db.close()
+        super().tearDown()
+
+    def add_game(self, name: str, mtime=None) -> Path:
+        save = self.tmp / "saves" / name
+        write(save / "slot.sav", name.encode())
+        archive = self.backups / name / f"{name}.7z"
+        build_archive(
+            SaveSpec.from_metadata(save, folder_save=True), archive, xml_for_archive({**META, "game_name": name})
+        )
+        if mtime is not None:
+            os.utime(archive, (mtime, mtime))
+        return archive
+
+    def load(self):
+        from nosteam2steam.backup.inventory import load_games_backup_inventory
+
+        return load_games_backup_inventory(self.db) or {}
+
+    def test_synced_archive_with_old_mtime_is_picked_up(self):
+        self.add_game("First")
+        self.assertEqual(set(self.load()), {"First"})
+
+        # Unrelated database write after the inventory was built, flushed into the main
+        # database file by a WAL checkpoint (so the database file gets a newer mtime)...
+        self.db.save_sync_records({"First": {}})
+        self.db.get_connection().execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        # ...then an archive arrives through Syncthing, keeping its original, older mtime.
+        self.add_game("Second", mtime=1_000_000_000)
+
+        self.assertEqual(set(self.load()), {"First", "Second"})
+
+    def test_unchanged_folder_reuses_cached_inventory(self):
+        self.add_game("First")
+        self.load()
+        with patch("nosteam2steam.backup.inventory.generate_games_inventory") as regenerate:
+            self.assertEqual(set(self.load()), {"First"})
+        regenerate.assert_not_called()
+
+    def test_modified_archive_invalidates_cache(self):
+        archive = self.add_game("First")
+        self.load()
+        os.utime(archive, ns=(archive.stat().st_atime_ns, archive.stat().st_mtime_ns + 1))
+        with patch(
+            "nosteam2steam.backup.inventory.generate_games_inventory", return_value={"First": []}
+        ) as regenerate:
+            self.load()
+        regenerate.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

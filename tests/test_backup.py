@@ -421,19 +421,22 @@ class TestBackup(unittest.TestCase):
             res2 = _ensure_game_files("DiscoveredGame", data_empty)
             self.assertIn("<winAppData>/Discovered", res2["files"])
 
-    def test_load_games_backup_inventory_without_json_file(self):
-        from nosteam2steam.backup.inventory import load_games_backup_inventory
+    def test_load_games_backup_inventory_reuses_inventory_of_unchanged_folder(self):
+        from nosteam2steam.backup.inventory import backups_fingerprint, load_games_backup_inventory
         from nosteam2steam.user_state import UserStateDatabase
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            db_path = os.path.join(tmp_dir, "test_user_state.sqlite3")
-            db = UserStateDatabase(db_path=db_path, auto_migrate=False)
-            db.save_backup_inventory({"Hades": [{"folder": "Hades", "archive": "Hades.7z"}]})
-
-            inv = load_games_backup_inventory(db)
-            self.assertIsNotNone(inv)
-            assert inv is not None
-            self.assertIn("Hades", inv)
+            backups = Path(tmp_dir) / "backups"
+            backups.mkdir()
+            db = UserStateDatabase(db_path=os.path.join(tmp_dir, "state.sqlite3"), auto_migrate=False)
+            cached = {"Hades": [{"folder": "Hades", "archive": "Hades.7z"}]}
+            with patch("nosteam2steam.backup.inventory.get_backups_directory", return_value=backups):
+                # Stored for the current folder state: served from the cache.
+                db.save_backup_inventory(cached, fingerprint=backups_fingerprint(backups))
+                self.assertEqual(load_games_backup_inventory(db), cached)
+                # Stored without a fingerprint (2.0.1 database): rebuilt from the folder.
+                db.save_backup_inventory(cached)
+                self.assertEqual(load_games_backup_inventory(db), {})
             db.close()
 
     def test_search_config_gbm_conclusive_sqlite(self):

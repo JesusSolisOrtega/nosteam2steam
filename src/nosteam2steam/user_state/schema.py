@@ -104,6 +104,12 @@ def init_schema(cur: sqlite3.Cursor) -> None:
             is_active INTEGER DEFAULT 1
         )
     """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS app_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT
+        )
+    """)
     upgrade_legacy_tables_if_needed(cur)
     cur.execute("CREATE INDEX IF NOT EXISTS idx_installed_games_name ON installed_games (name)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_installed_games_steam_linked ON installed_games (is_steam_linked)")

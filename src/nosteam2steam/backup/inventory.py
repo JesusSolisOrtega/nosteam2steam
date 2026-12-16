@@ -1,17 +1,15 @@
 """Inventory indexing and synchronization records for game save backups."""
 
 from datetime import datetime
+import hashlib
 import logging
 import os
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from nosteam2steam.backup.metadata import load_metadata_from_7z
-from nosteam2steam.config import (
-    INVENTORY_FILE,
-    USER_STATE_DB_FILE,
-    get_backups_directory,
-)
+from nosteam2steam.config import get_backups_directory
 from nosteam2steam.user_state import UserStateDatabase, user_db
 
 logger = logging.getLogger(__name__)
@@ -43,54 +41,48 @@ def save_sync_record(record: Dict[str, Any], db: Optional[UserStateDatabase] = N
         logger.error(f"Error saving sync records: {e}")
 
 
-def _resolve_target_mtime(file_path: Union[str, Path]) -> Optional[float]:
-    p = Path(file_path)
-    if p.exists():
-        return p.stat().st_mtime
-    if str(file_path) == str(INVENTORY_FILE):
-        db_p = Path(USER_STATE_DB_FILE)
-        if db_p.exists():
-            return db_p.stat().st_mtime
-    return None
+INVENTORY_MAX_AGE_SECONDS = 7 * 24 * 3600
 
 
-def _has_newer_backup_archive(backups_path: Optional[Union[str, Path]], inv_mtime: float) -> bool:
-    if not backups_path:
+def _archive_files(folder: Path) -> List[Path]:
+    return [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() == ".7z"]
+
+
+def backups_fingerprint(backups_path: Union[str, Path]) -> str:
+    """Fingerprint of the archives in ``backups_path`` (names, sizes, mtimes; no file is read).
+
+    The inventory is valid only for the folder state it was built from. Comparing this
+    fingerprint, rather than timestamps, also notices archives that arrive from another
+    device: Syncthing keeps the original modification time, which can be older than the
+    last inventory.
+    """
+    root = Path(backups_path)
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(str(root.resolve()).encode("utf-8", "surrogateescape"))
+    if root.is_dir():
+        for folder in sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: d.name):
+            try:
+                archives = sorted(_archive_files(folder), key=lambda f: f.name)
+            except OSError:
+                continue
+            for archive in archives:
+                try:
+                    st = archive.stat()
+                except OSError:
+                    continue
+                line = f"\n{folder.name}/{archive.name}\0{st.st_size}\0{st.st_mtime_ns}"
+                digest.update(line.encode("utf-8", "surrogateescape"))
+    return digest.hexdigest()
+
+
+def inventory_is_current(database: UserStateDatabase, backups_path: Union[str, Path]) -> bool:
+    """True when the stored inventory describes the current backups folder and is recent."""
+    fingerprint, generated_at = database.get_inventory_state()
+    if not fingerprint or generated_at is None:
         return False
-    bp = Path(backups_path)
-    if not bp.exists():
+    if not 0 <= time.time() - generated_at <= INVENTORY_MAX_AGE_SECONDS:
         return False
-    for sub in bp.iterdir():
-        if sub.is_dir():
-            for f in sub.glob("*.7z"):
-                if f.stat().st_mtime > inv_mtime:
-                    return True
-    return False
-
-
-def file_needs_update(
-    file_path: Union[str, Path],
-    backups_path: Optional[Union[str, Path]] = None,
-    days_threshold: int = 7,
-) -> bool:
-    """Checks whether the file is missing, older than backup archives, or exceeds days threshold."""
-    try:
-        inv_mtime = _resolve_target_mtime(file_path)
-        if inv_mtime is None:
-            return True
-
-        if _has_newer_backup_archive(backups_path, inv_mtime):
-            return True
-
-        modification_date = datetime.fromtimestamp(inv_mtime)
-        current_date = datetime.now()
-        days_diff = (current_date - modification_date).days
-        return days_diff > days_threshold
-    except FileNotFoundError:
-        return True
-    except Exception as e:
-        logger.error(f"Error checking file age: {e}")
-        return True
+    return fingerprint == backups_fingerprint(backups_path)
 
 
 def get_files_date(path: Union[str, Path]) -> Optional[datetime]:
@@ -214,7 +206,7 @@ def _scan_folder_for_game_entry(
     if not folder.is_dir():
         return None
 
-    files_7z = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() == ".7z"]
+    files_7z = _archive_files(folder)
     if not files_7z:
         logger.warning(f"Warning: No .7z files found in {folder.name}")
         return None
@@ -250,6 +242,8 @@ def generate_games_inventory(
     backups_path.mkdir(parents=True, exist_ok=True)
 
     database = user_db(db)
+    # Taken before scanning: an archive that changes during the scan makes the next check fail.
+    fingerprint = backups_fingerprint(backups_path)
     existing_cache = _load_inventory_cache(database)
 
     for folder in backups_path.iterdir():
@@ -258,7 +252,7 @@ def generate_games_inventory(
             game_name, game_entry = res
             inventory.setdefault(game_name, []).append(game_entry)
 
-    database.save_backup_inventory(inventory)
+    database.save_backup_inventory(inventory, fingerprint=fingerprint)
     logger.info("Inventory generated and saved to UserStateDatabase")
     return inventory
 
@@ -275,7 +269,7 @@ def load_games_backup_inventory(
 
     try:
         cached_db = database.get_backup_inventory()
-        if cached_db and not file_needs_update(database.db_path, backups_path=backups_path):
+        if cached_db and inventory_is_current(database, backups_path):
             return cached_db
 
         logger.info("Inventory is absent or outdated. Generating inventory...")

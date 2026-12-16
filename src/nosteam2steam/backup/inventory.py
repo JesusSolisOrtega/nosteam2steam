@@ -8,6 +8,7 @@ from pathlib import Path
 import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from nosteam2steam.backup.archive import is_sync_conflict_copy
 from nosteam2steam.backup.metadata import load_metadata_from_7z
 from nosteam2steam.config import get_backups_directory
 from nosteam2steam.user_state import UserStateDatabase, user_db
@@ -45,7 +46,27 @@ INVENTORY_MAX_AGE_SECONDS = 7 * 24 * 3600
 
 
 def _archive_files(folder: Path) -> List[Path]:
-    return [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() == ".7z"]
+    return [
+        f
+        for f in folder.iterdir()
+        if f.is_file() and f.suffix.lower() == ".7z" and not is_sync_conflict_copy(f)
+    ]
+
+
+def find_sync_conflict_copies(backups_path: Union[str, Path]) -> List[Path]:
+    """Syncthing conflict copies of archives in ``backups_path`` (they are never used as backups)."""
+    root = Path(backups_path)
+    found: List[Path] = []
+    if not root.is_dir():
+        return found
+    for folder in sorted(d for d in root.iterdir() if d.is_dir()):
+        try:
+            found.extend(
+                sorted(f for f in folder.iterdir() if f.is_file() and is_sync_conflict_copy(f))
+            )
+        except OSError as e:
+            logger.debug(f"Could not list {folder}: {e}")
+    return found
 
 
 def backups_fingerprint(backups_path: Union[str, Path]) -> str:

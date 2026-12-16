@@ -240,5 +240,6 @@
   "New backups created: {count}": "نسخ احتياطية جديدة: {count}",
   "Rollback failed. See the log for details.": "فشل التراجع. راجع السجل لمزيد من التفاصيل.",
   "Skip this game for now (decide later)": "تخطَّ هذه اللعبة الآن (قرر لاحقًا)",
-  "Synchronized/verified saves: {count}": "عمليات الحفظ المتزامنة/المتحقق منها: {count}"
+  "Synchronized/verified saves: {count}": "عمليات الحفظ المتزامنة/المتحقق منها: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "نسخ تعارض Syncthing (تم تجاهلها؛ احتفظ بالإصدار الصحيح واحذف الباقي): {names}"
 }

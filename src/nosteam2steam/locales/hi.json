@@ -240,5 +240,6 @@
   "New backups created: {count}": "नए बैकअप बनाए गए: {count}",
   "Rollback failed. See the log for details.": "रोलबैक विफल रहा। विवरण के लिए लॉग देखें।",
   "Skip this game for now (decide later)": "अभी इस गेम को छोड़ें (बाद में तय करें)",
-  "Synchronized/verified saves: {count}": "सिंक/सत्यापित सेव: {count}"
+  "Synchronized/verified saves: {count}": "सिंक/सत्यापित सेव: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing विरोध प्रतियाँ (अनदेखी की गईं; सही संस्करण रखें और बाकी हटा दें): {names}"
 }

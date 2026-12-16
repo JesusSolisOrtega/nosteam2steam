@@ -240,5 +240,6 @@
   "New backups created: {count}": "نئے بیک اپ بنائے گئے: {count}",
   "Rollback failed. See the log for details.": "رول بیک ناکام رہا۔ تفصیلات کے لیے لاگ دیکھیں۔",
   "Skip this game for now (decide later)": "فی الحال یہ گیم چھوڑ دیں (بعد میں فیصلہ کریں)",
-  "Synchronized/verified saves: {count}": "ہم آہنگ/تصدیق شدہ سیوز: {count}"
+  "Synchronized/verified saves: {count}": "ہم آہنگ/تصدیق شدہ سیوز: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing تنازعہ کاپیاں (نظر انداز کی گئیں؛ درست ورژن رکھیں اور باقی حذف کریں): {names}"
 }

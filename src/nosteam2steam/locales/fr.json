@@ -240,5 +240,6 @@
   "New backups created: {count}": "Nouvelles sauvegardes créées : {count}",
   "Rollback failed. See the log for details.": "Échec de la restauration. Consultez le journal pour plus de détails.",
   "Skip this game for now (decide later)": "Ignorer ce jeu pour l'instant (décider plus tard)",
-  "Synchronized/verified saves: {count}": "Sauvegardes synchronisées/vérifiées : {count}"
+  "Synchronized/verified saves: {count}": "Sauvegardes synchronisées/vérifiées : {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copies de conflit Syncthing (ignorées ; conservez la bonne version et supprimez les autres) : {names}"
 }

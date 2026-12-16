@@ -414,5 +414,46 @@ class TestMissingBackupCreation(TempDirTestCase):
         self.assertEqual(report["failed"], [])
 
 
+class TestSyncthingConflictCopies(TestInventoryFreshness):
+    def add_conflict_copy(self, name: str) -> Path:
+        archive = self.backups / name / f"{name}.7z"
+        copy = archive.with_name(f"{name}.sync-conflict-20261213-101010-ABCDEFG.7z")
+        copy.write_bytes(archive.read_bytes())
+        newer = archive.stat().st_mtime + 60  # newer than the real archive
+        os.utime(copy, (newer, newer))
+        return copy
+
+    def test_conflict_copy_is_not_an_inventory_backup(self):
+        self.add_game("First")
+        copy = self.add_conflict_copy("First")
+        entries = self.load()["First"]
+        self.assertEqual([list(e["7z_files"]) for e in entries], [["First.7z"]])
+
+        from nosteam2steam.backup.inventory import find_sync_conflict_copies
+
+        self.assertEqual(find_sync_conflict_copies(self.backups), [copy])
+
+    def test_run_sync_reports_conflict_copies(self):
+        from nosteam2steam.backup import manager
+
+        self.add_game("First")
+        self.add_conflict_copy("First")
+        with patch.object(manager, "load_games_mapping", return_value={"Other": {}}), patch.object(
+            manager, "verify_and_create_missing_backup", return_value=False
+        ):
+            report = manager.run_sync(db=self.db, backups_path=self.backups, interactive=False)
+        self.assertEqual(report["conflict_copies"], ["First/First.sync-conflict-20261213-101010-ABCDEFG.7z"])
+
+    def test_rollback_candidates_skip_conflict_copies(self):
+        from nosteam2steam.backup.archive import rotate_versions
+        from nosteam2steam.backup.restore import list_rollback_candidates
+
+        archive = self.add_game("First")
+        rotate_versions(archive)
+        copy = self.add_conflict_copy("First")
+        rotate_versions(copy)
+        self.assertEqual(list_rollback_candidates(self.backups), [archive])
+
+
 if __name__ == "__main__":
     unittest.main()

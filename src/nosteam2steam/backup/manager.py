@@ -13,6 +13,7 @@ from nosteam2steam.backup.archive import list_versions
 from nosteam2steam.backup.conflict import show_backup_selection_dialog, show_sync_conflict_dialog
 from nosteam2steam.backup.creator import ExistingBackupError, _prefix_dir_for, verify_and_create_missing_backup
 from nosteam2steam.backup.inventory import (
+    find_sync_conflict_copies,
     generate_games_inventory,
     load_games_backup_inventory,
     load_games_mapping,
@@ -45,6 +46,7 @@ class SyncReport:
     total: int = 0
     conflicts: List[str] = field(default_factory=list)
     failed: List[str] = field(default_factory=list)
+    conflict_copies: List[str] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -55,6 +57,7 @@ class SyncReport:
             "total": self.total,
             "conflicts": list(self.conflicts),
             "failed": list(self.failed),
+            "conflict_copies": list(self.conflict_copies),
         }
 
 
@@ -183,6 +186,14 @@ def run_sync(
             generate_games_inventory(backups_path=target_backups, db=db)
         save_sync_record(record, db=db)
 
+    report.conflict_copies = [
+        copy.relative_to(target_backups).as_posix() for copy in find_sync_conflict_copies(target_backups)
+    ]
+    if report.conflict_copies:
+        logger.warning(
+            "Syncthing conflict copies found (ignored until you keep one version): "
+            + ", ".join(report.conflict_copies)
+        )
     if report.conflicts:
         logger.warning(f"Unresolved save conflicts: {', '.join(report.conflicts)}")
     logger.info(f"Synchronization finished: {report.as_dict()}")
@@ -199,6 +210,8 @@ def show_sync_report(report: Dict[str, Any]) -> None:
         lines.append(_("Conflicts left for later: {names}", names=", ".join(report["conflicts"])))
     if report.get("failed"):
         lines.append(_("Errors (see log): {names}", names=", ".join(sorted(set(report["failed"])))))
+    if report.get("conflict_copies"):
+        lines.append(_("Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}", names=", ".join(report["conflict_copies"])))
     ui.show_info(title=_("Synchronization Completed"), text="\n".join(lines), width=460)
 
 

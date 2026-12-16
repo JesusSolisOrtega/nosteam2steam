@@ -240,5 +240,6 @@
   "New backups created: {count}": "Oluşturulan yeni yedekler: {count}",
   "Rollback failed. See the log for details.": "Geri alma başarısız. Ayrıntılar için günlüğe bakın.",
   "Skip this game for now (decide later)": "Bu oyunu şimdilik atla (daha sonra karar ver)",
-  "Synchronized/verified saves: {count}": "Eşitlenen/doğrulanan kayıtlar: {count}"
+  "Synchronized/verified saves: {count}": "Eşitlenen/doğrulanan kayıtlar: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing çakışma kopyaları (yok sayıldı; doğru sürümü saklayın ve diğerlerini silin): {names}"
 }

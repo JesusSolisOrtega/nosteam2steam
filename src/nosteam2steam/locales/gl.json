@@ -240,5 +240,6 @@
   "New backups created: {count}": "Copias novas creadas: {count}",
   "Rollback failed. See the log for details.": "Non se puido reverter. Consulta o rexistro para máis detalles.",
   "Skip this game for now (decide later)": "Omitir este xogo polo momento (decidir máis tarde)",
-  "Synchronized/verified saves: {count}": "Partidas sincronizadas/verificadas: {count}"
+  "Synchronized/verified saves: {count}": "Partidas sincronizadas/verificadas: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copias de conflito de Syncthing (ignoradas; conserve a versión correcta e elimine o resto): {names}"
 }

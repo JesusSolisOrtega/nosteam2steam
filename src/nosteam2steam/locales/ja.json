@@ -240,5 +240,6 @@
   "New backups created: {count}": "新しく作成されたバックアップ: {count}",
   "Rollback failed. See the log for details.": "ロールバックに失敗しました。詳細はログを確認してください。",
   "Skip this game for now (decide later)": "今はこのゲームをスキップ (後で決める)",
-  "Synchronized/verified saves: {count}": "同期/確認済みのセーブ: {count}"
+  "Synchronized/verified saves: {count}": "同期/確認済みのセーブ: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing の競合コピー（無視されます。正しいバージョンを残し、残りは削除してください）: {names}"
 }

@@ -240,5 +240,6 @@
   "New backups created: {count}": "Nakala rudufu mpya zilizoundwa: {count}",
   "Rollback failed. See the log for details.": "Imeshindwa kurejesha. Angalia kumbukumbu kwa maelezo.",
   "Skip this game for now (decide later)": "Ruka mchezo huu kwa sasa (amua baadaye)",
-  "Synchronized/verified saves: {count}": "Hifadhi zilizolinganishwa/kuthibitishwa: {count}"
+  "Synchronized/verified saves: {count}": "Hifadhi zilizolinganishwa/kuthibitishwa: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Nakala za mgongano za Syncthing (zimepuuzwa; hifadhi toleo sahihi na ufute zilizobaki): {names}"
 }

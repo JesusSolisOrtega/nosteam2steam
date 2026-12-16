@@ -54,6 +54,8 @@ PathLike = Union[str, Path]
 
 __all__ = [
     "BACKUP_VERSIONS_TO_KEEP",
+    "SYNC_CONFLICT_MARKER",
+    "is_sync_conflict_copy",
     "ArchiveContents",
     "BuildResult",
     "NothingToArchiveError",
@@ -201,6 +203,18 @@ def is_version_file(path: PathLike) -> bool:
         return True
     head, _sep, tail = name.rpartition(".")
     return tail.isdigit() and head.endswith(".7z.bak")
+
+
+SYNC_CONFLICT_MARKER = ".sync-conflict-"
+
+
+def is_sync_conflict_copy(path: PathLike) -> bool:
+    """True for Syncthing conflict copies such as ``Game.sync-conflict-20260101-120000-ABCDEFG.7z``.
+
+    Syncthing creates them when two devices changed the same archive before syncing. They are
+    never treated as backups: the user has to decide which version to keep.
+    """
+    return SYNC_CONFLICT_MARKER in Path(path).name.lower()
 
 
 def primary_archive_for_version(path: PathLike) -> Path:

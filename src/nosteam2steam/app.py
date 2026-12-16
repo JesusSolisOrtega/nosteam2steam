@@ -147,6 +147,11 @@ def _print_sync_report(report: Dict[str, Any]) -> None:
         print("Conflicts left unresolved (run the save manager to decide): " + ", ".join(report["conflicts"]))
     if report.get("failed"):
         print("Errors (see log): " + ", ".join(sorted(set(report["failed"]))))
+    if report.get("conflict_copies"):
+        print(
+            "Syncthing conflict copies (ignored; keep the right version and delete the rest): "
+            + ", ".join(report["conflict_copies"])
+        )
 
 
 def _run_save_sync() -> Dict[str, Any]:
@@ -329,6 +334,10 @@ def _handle_menu_auto_sync(quiet: bool = False) -> None:
         )
         if res_sync.get("conflicts"):
             summary_text += "\n\n" + _("Conflicts left for later: {names}", names=", ".join(res_sync["conflicts"]))
+        if res_sync.get("conflict_copies"):
+            summary_text += "\n\n" + _(
+                "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}", names=", ".join(res_sync["conflict_copies"])
+            )
         ui.show_info(
             title=_("Synchronization Completed"),
             text=summary_text,

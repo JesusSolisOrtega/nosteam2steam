@@ -6,7 +6,12 @@ from pathlib import Path
 import shutil
 from typing import Any, Callable, Dict, List, Optional, Union
 
-from nosteam2steam.backup.archive import list_versions, rotate_versions, verify_archive_integrity
+from nosteam2steam.backup.archive import (
+    is_sync_conflict_copy,
+    list_versions,
+    rotate_versions,
+    verify_archive_integrity,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +130,7 @@ def list_rollback_candidates(backups_path: Union[str, Path]) -> List[Path]:
     for sub in sorted(root.iterdir()):
         if sub.is_dir():
             for archive in sorted(sub.glob("*.7z")):
-                if list_versions(archive):
+                if not is_sync_conflict_copy(archive) and list_versions(archive):
                     candidates.append(archive)
     return candidates
 

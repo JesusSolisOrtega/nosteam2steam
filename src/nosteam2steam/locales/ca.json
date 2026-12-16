@@ -240,5 +240,6 @@
   "New backups created: {count}": "Còpies noves creades: {count}",
   "Rollback failed. See the log for details.": "No s'ha pogut revertir. Consulteu el registre per a més detalls.",
   "Skip this game for now (decide later)": "Omet aquest joc de moment (decideix més tard)",
-  "Synchronized/verified saves: {count}": "Partides sincronitzades/verificades: {count}"
+  "Synchronized/verified saves: {count}": "Partides sincronitzades/verificades: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Còpies de conflicte de Syncthing (ignorades; conserveu la versió correcta i elimineu la resta): {names}"
 }

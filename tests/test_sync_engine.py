@@ -22,7 +22,7 @@ from nosteam2steam.backup.archive import (
     xml_for_archive,
 )
 from nosteam2steam.backup.saveset import SaveSpec, hash_local_save
-from nosteam2steam.backup.sync import SyncAction, SyncOutcome, make_record, plan_sync, sync_save
+from nosteam2steam.backup.sync import SyncAction, SyncOutcome, SyncRecord, make_record, plan_sync, sync_save
 from nosteam2steam.utils import compute_hash
 
 META = {
@@ -202,7 +202,7 @@ class TestPlanSync(unittest.TestCase):
             self.assertEqual(plan_sync(local, backup, record).action, expected, (local, backup, record))
 
     def test_legacy_records(self):
-        legacy = {"hash_backup": "old-b", "hash_local": "old-l"}
+        legacy: SyncRecord = {"hash_backup": "old-b", "hash_local": "old-l"}
         cases = [
             ((False, False), SyncAction.PUSH),
             ((True, False), SyncAction.PUSH),

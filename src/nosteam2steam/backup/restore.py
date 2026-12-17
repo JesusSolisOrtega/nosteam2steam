@@ -14,6 +14,7 @@ from nosteam2steam.backup.archive import (
     staging_file_for,
     verify_archive_integrity,
 )
+from nosteam2steam.backup.sync import SyncRecords
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ def _collect_all_game_backups(
 def _resolve_duplicate_backup_choice(
     game_name: str,
     backups: List[Dict[str, Any]],
-    record: Dict[str, Any],
+    record: SyncRecords,
     choose: Optional[BackupChooser],
 ) -> Optional[Dict[str, Any]]:
     if len(backups) == 1:
@@ -88,7 +89,7 @@ def _resolve_duplicate_backup_choice(
 def find_game_backups(
     game_name: str,
     inventory: Dict[str, Any],
-    record: Dict[str, Any],
+    record: SyncRecords,
     backups_path: Union[str, Path],
     choose: Optional[BackupChooser] = None,
 ) -> List[Dict[str, Any]]:
@@ -114,7 +115,7 @@ def find_game_backups(
 def find_backups(
     game_name: str,
     inventory: Dict[str, Any],
-    record: Dict[str, Any],
+    record: SyncRecords,
     backups_path: Union[str, Path],
     choose: Optional[BackupChooser] = None,
 ) -> Optional[List[Path]]:

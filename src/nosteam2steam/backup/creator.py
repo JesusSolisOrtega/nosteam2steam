@@ -23,7 +23,7 @@ from nosteam2steam.backup.configs import (
 )
 from nosteam2steam.backup.path_converter import PathConverter, transform_path_from_windows_to_proton
 from nosteam2steam.backup.saveset import SaveSpec, is_registry_path, split_patterns
-from nosteam2steam.backup.sync import make_record
+from nosteam2steam.backup.sync import SyncRecords, make_record
 from nosteam2steam.config import STEAMDECK_PATH, get_backups_directory
 
 logger = logging.getLogger(__name__)
@@ -259,8 +259,8 @@ def create_backup_from_gbm(game_name, gbm_config, backup_root_dir, game_data=Non
         return None
 
 
-def _store_record(record: Any, game_name: str, result: Dict[str, Any], source: str) -> None:
-    if not isinstance(record, dict):
+def _store_record(record: Optional[SyncRecords], game_name: str, result: Dict[str, Any], source: str) -> None:
+    if record is None:
         return
     archive = Path(result["backup_file"])
     record.setdefault(game_name, {})[str(archive)] = make_record(

@@ -26,7 +26,7 @@ from nosteam2steam.backup.path_converter import transform_path_from_windows_to_p
 from nosteam2steam.backup.restore import find_game_backups, list_rollback_candidates, rollback_backup
 from nosteam2steam.backup.saveset import SaveSpec
 from nosteam2steam.backup.snapshots import list_snapshots, restore_snapshot
-from nosteam2steam.backup.sync import SyncOutcome, sync_save
+from nosteam2steam.backup.sync import SyncOutcome, SyncRecords, sync_save
 from nosteam2steam.config import get_backups_directory
 from nosteam2steam.dialogs import select_backup_directory
 from nosteam2steam.i18n import _
@@ -87,7 +87,7 @@ def _sync_game(
     game_name: str,
     game_data: Dict[str, Any],
     inventory: Dict[str, Any],
-    record: Dict[str, Any],
+    record: SyncRecords,
     backups_path: Path,
     report: SyncReport,
     interactive: bool,

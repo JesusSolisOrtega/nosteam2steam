@@ -120,10 +120,11 @@ class TestBackup(unittest.TestCase):
 
     def test_sync_record_persistence(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
+            from nosteam2steam.backup.sync import SyncRecords
             from nosteam2steam.user_state import UserStateDatabase
 
             record_db = UserStateDatabase(str(Path(tmp_dir) / "state.sqlite3"), auto_migrate=False)
-            sample_record = {
+            sample_record: SyncRecords = {
                 "Hollow Knight": {
                     "/path/to/backup.7z": {
                         "last_sync": "2026-10-29T12:00:00",

@@ -18,7 +18,7 @@ from datetime import datetime
 from enum import Enum
 import logging
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypedDict
 
 from nosteam2steam.backup.archive import (
     NothingToArchiveError,
@@ -34,6 +34,39 @@ from nosteam2steam.utils import compute_hash as legacy_compute_hash
 logger = logging.getLogger(__name__)
 
 HISTORY_LENGTH = 10
+
+
+class SyncHistoryEntry(TypedDict):
+    timestamp: str
+    action: str
+    hash_backup: Optional[str]
+    hash_local: Optional[str]
+
+
+class SyncRecord(TypedDict, total=False):
+    """State of one archive after its last synchronization (``records[game][archive path]``).
+
+    Records written by :func:`make_record` carry ``hash_format`` ==
+    :data:`CONTENT_HASH_FORMAT` and content hashes. Records from NoSteam2Steam <= 2.0.1
+    only have ``hash_local``/``hash_backup`` (legacy file hashes), ``last_sync``,
+    ``updated_from`` and ``source``.
+    """
+
+    hash_format: int
+    last_sync: str
+    updated_from: str
+    content_hash_local: Optional[str]
+    content_hash_backup: Optional[str]
+    archive_stamp: Optional[List[int]]  # [size, st_mtime_ns] of the archive file
+    has_rollback: bool
+    history: List[SyncHistoryEntry]
+    source: str
+    hash_local: str  # legacy
+    hash_backup: str  # legacy
+
+
+GameSyncRecords = Dict[str, SyncRecord]  # archive path -> record
+SyncRecords = Dict[str, GameSyncRecords]  # game name -> records of its archives
 
 
 class SyncAction(str, Enum):
@@ -87,7 +120,7 @@ class ConflictInfo:
 # --------------------------------------------------------------------------- planning
 
 
-def _legacy_changes(record: Dict[str, Any], archive: Path, local_path: Path) -> Tuple[bool, bool]:
+def _legacy_changes(record: SyncRecord, archive: Path, local_path: Path) -> Tuple[bool, bool]:
     """Change detection for records written before content hashes existed."""
     backup_changed = legacy_compute_hash(archive) != record.get("hash_backup")
     local_changed = legacy_compute_hash(local_path) != record.get("hash_local")
@@ -103,7 +136,7 @@ def _legacy_local_path(spec: SaveSpec) -> Path:
 def plan_sync(
     local_hash: Optional[str],
     archive_hash: Optional[str],
-    record: Optional[Dict[str, Any]],
+    record: Optional[SyncRecord],
     legacy_changes: Optional[Callable[[], Tuple[bool, bool]]] = None,
 ) -> SyncPlan:
     """Decides what to do with one save. Pure apart from the optional legacy callback."""
@@ -143,15 +176,16 @@ def plan_sync(
 # --------------------------------------------------------------------------- records
 
 
-def _archive_stamp(archive: Path) -> Optional[List[float]]:
+def _archive_stamp(archive: Path) -> Optional[List[int]]:
+    """Size and nanosecond mtime of the archive file, as exact integers."""
     try:
         st = archive.stat()
-        return [float(st.st_size), float(st.st_mtime_ns)]
+        return [st.st_size, st.st_mtime_ns]
     except OSError:
         return None
 
 
-def cached_archive_hash(record: Optional[Dict[str, Any]], archive: Path) -> Optional[str]:
+def cached_archive_hash(record: Optional[SyncRecord], archive: Path) -> Optional[str]:
     """Reuses the archive hash from the record when the archive file did not change."""
     if not record or record.get("hash_format") != CONTENT_HASH_FORMAT:
         return None
@@ -162,17 +196,17 @@ def cached_archive_hash(record: Optional[Dict[str, Any]], archive: Path) -> Opti
 
 
 def make_record(
-    previous: Optional[Dict[str, Any]],
+    previous: Optional[SyncRecord],
     action: str,
     archive: Path,
     local_hash: Optional[str],
     archive_hash: Optional[str],
     source: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> SyncRecord:
     now = datetime.now().isoformat()
     history = list((previous or {}).get("history", []))
     history.append({"timestamp": now, "action": action, "hash_backup": archive_hash, "hash_local": local_hash})
-    record: Dict[str, Any] = {
+    record: SyncRecord = {
         "hash_format": CONTENT_HASH_FORMAT,
         "last_sync": now,
         "updated_from": action,
@@ -214,7 +248,7 @@ def sync_save(
     archive: Path,
     spec: SaveSpec,
     metadata: Dict[str, Any],
-    game_record: Dict[str, Any],
+    game_record: GameSyncRecords,
     resolve_conflict: Optional[ConflictResolver] = None,
 ) -> SaveSyncResult:
     """Synchronizes one save with one archive and updates ``game_record`` in place.
@@ -292,6 +326,10 @@ def sync_save(
 
 __all__ = [
     "ConflictInfo",
+    "GameSyncRecords",
+    "SyncHistoryEntry",
+    "SyncRecord",
+    "SyncRecords",
     "SaveSyncResult",
     "SyncAction",
     "SyncOutcome",

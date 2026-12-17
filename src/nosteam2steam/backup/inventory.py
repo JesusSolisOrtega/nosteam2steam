@@ -6,10 +6,11 @@ import logging
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
 from nosteam2steam.backup.archive import is_sync_conflict_copy
 from nosteam2steam.backup.metadata import load_metadata_from_7z
+from nosteam2steam.backup.sync import SyncRecords
 from nosteam2steam.config import get_backups_directory
 from nosteam2steam.user_state import UserStateDatabase, user_db
 
@@ -25,19 +26,19 @@ def load_games_mapping(db: Optional[UserStateDatabase] = None) -> Optional[Dict[
         return None
 
 
-def load_sync_record(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
+def load_sync_record(db: Optional[UserStateDatabase] = None) -> SyncRecords:
     """Loads synchronization audit record from UserStateDatabase."""
     try:
-        return user_db(db).get_sync_records()
+        return cast(SyncRecords, user_db(db).get_sync_records())
     except Exception as e:
         logger.debug(f"Error loading sync records: {e}")
         return {}
 
 
-def save_sync_record(record: Dict[str, Any], db: Optional[UserStateDatabase] = None) -> None:
+def save_sync_record(record: SyncRecords, db: Optional[UserStateDatabase] = None) -> None:
     """Persists synchronization audit record to UserStateDatabase."""
     try:
-        user_db(db).save_sync_records(record)
+        user_db(db).save_sync_records(cast(Dict[str, Dict[str, Any]], record))
     except Exception as e:
         logger.error(f"Error saving sync records: {e}")
 

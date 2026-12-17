@@ -46,11 +46,11 @@ class TestPathConverter(unittest.TestCase):
         self.assertEqual(str(result), "/Games/Portal/save")
 
     def test_transform_path_root_expansion(self):
-        from nosteam2steam.config import ROOT_PATH
+        from nosteam2steam.steam.environment import STEAM_ROOT
         game_data = {"app_id_short": "550"}
         result = transform_path_from_windows_to_proton("<root>/userdata/12345/remote", game_data)
 
-        self.assertTrue(str(result).startswith(str(ROOT_PATH)))
+        self.assertTrue(str(result).startswith(str(STEAM_ROOT)))
         self.assertNotIn("compatdata", str(result))
 
     def test_search_paths_case_insensitive(self):
@@ -73,7 +73,7 @@ class TestPathConverter(unittest.TestCase):
             }
 
             from unittest.mock import patch
-            with patch("nosteam2steam.backup.path_converter.STEAMDECK_PATH", Path(tmp_dir)):
+            with patch("nosteam2steam.backup.path_converter.STEAM_COMPATDATA_DIR", Path(tmp_dir)):
                 results = PathConverter.search_paths("<winDocuments>/My Games/IndieGame/slot1.sav", game_data)
                 self.assertEqual(len(results), 1)
                 self.assertEqual(results[0]["path"].resolve(), save_file.resolve())

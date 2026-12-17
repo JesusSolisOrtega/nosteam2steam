@@ -136,8 +136,7 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.user_state.USER_STATE_DB_FILE", str(self.user_state_db_file)), \
              patch("nosteam2steam.user_state.get_user_state_db", return_value=self.db), \
              patch("nosteam2steam.user_state.factory.get_user_state_db", return_value=self.db), \
-             patch("nosteam2steam.config.STEAMDECK_PATH", self.compatdata_dir), \
-             patch("nosteam2steam.backup.creator.STEAMDECK_PATH", self.compatdata_dir), \
+             patch("nosteam2steam.backup.creator.STEAM_COMPATDATA_DIR", self.compatdata_dir), \
              patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.config.get_backups_directory", return_value=self.backups_dir), \

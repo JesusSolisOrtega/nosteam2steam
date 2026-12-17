@@ -10,13 +10,9 @@ from nosteam2steam.backup.path_converter import (
     PathConverter,
     transform_path_from_windows_to_proton,
 )
-from nosteam2steam.config import (
-    get_all_compatdata_dirs,
-    get_steam_library_folders,
-    get_steam_root,
-)
 from nosteam2steam.identification.folders import get_default_sync_folders
 from nosteam2steam.services import get_syncthing_service_name
+from nosteam2steam.steam.environment import get_all_compatdata_dirs, get_steam_library_folders, get_steam_root
 
 
 class TestLinuxDistrosCompatibility(unittest.TestCase):

@@ -8,15 +8,10 @@ import unittest
 from unittest.mock import patch
 
 from nosteam2steam.backup.path_converter import transform_path_from_windows_to_proton
-from nosteam2steam.config import (
-    generate_app_id,
-    generate_short_app_id,
-    get_current_user,
-    get_latest_proton,
-    get_latest_proton_ge,
-    get_proton_version,
-)
 from nosteam2steam.identification.manual_adder import clean_executable_name
+from nosteam2steam.steam.compat import get_latest_proton, get_latest_proton_ge, get_proton_version
+from nosteam2steam.steam.environment import get_current_user
+from nosteam2steam.steam.ids import generate_app_id, generate_short_app_id
 
 
 class TestSteamOSCompatibility(unittest.TestCase):

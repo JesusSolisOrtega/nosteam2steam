@@ -98,6 +98,7 @@ def get_all_compatdata_dirs(steam_root: Optional[Path] = None) -> List[Path]:
 
 
 STEAM_ROOT = get_steam_root()
+STEAM_COMPATDATA_DIR = STEAM_ROOT / "steamapps" / "compatdata"
 _DETECTED_STEAM = STEAM_ROOT
 STEAM_USERDATA_DIR = (
     str(_DETECTED_STEAM / "userdata")
@@ -228,6 +229,7 @@ __all__ = [
     "is_steam_running",
     "shutdown_steam",
     "STEAM_ROOT",
+    "STEAM_COMPATDATA_DIR",
 ]
 
 

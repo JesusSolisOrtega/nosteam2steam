@@ -3,9 +3,8 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from nosteam2steam.config import ROOT_PATH, STEAMDECK_PATH
 from nosteam2steam.identification.paths import path_exists_case_insensitive
-from nosteam2steam.steam.environment import get_all_compatdata_dirs, get_current_user
+from nosteam2steam.steam.environment import STEAM_COMPATDATA_DIR, STEAM_ROOT, get_all_compatdata_dirs, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +76,7 @@ class PathConverter:
             return None
 
         # 1. Check primary compatdata path
-        primary = STEAMDECK_PATH / str(game_id) / "pfx" / "drive_c"
+        primary = STEAM_COMPATDATA_DIR / str(game_id) / "pfx" / "drive_c"
         if primary.exists():
             return primary
 
@@ -141,8 +140,8 @@ class PathConverter:
             "<base>": (str(base_path) if base_path else "", "<base>"),
             "<game>": (install_dir if install_dir else Path(exe_path).stem if exe_path else "", "<game>"),
             "<root>": (
-                str(ROOT_PATH) if system_obj == "windows" else "",
-                str(ROOT_PATH) if system_obj == "windows" else "<root>",
+                str(STEAM_ROOT) if system_obj == "windows" else "",
+                str(STEAM_ROOT) if system_obj == "windows" else "<root>",
             ),
             "<home>": (
                 str("users/steamuser") if system_obj == "windows" else str(Path.home()),
@@ -378,7 +377,7 @@ def _build_windows_placeholders(path: str, game_data: Dict[str, Any]) -> Dict[st
 
     return {
         "<base>": str(base_path) if base_path else "",
-        "<root>": str(ROOT_PATH),
+        "<root>": str(STEAM_ROOT),
         "<game>": install_dir if install_dir else Path(exe_path).stem if exe_path else "",
         "<storeGameId>": str(game_id) if game_id else "",
         "<storeUserId>": store_user_id if store_user_id else "*",
@@ -395,7 +394,7 @@ def _expand_placeholders_to_windows(path: str, game_data: Dict[str, Any]) -> str
     return path
 
 
-def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_path=STEAMDECK_PATH):
+def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_path=STEAM_COMPATDATA_DIR):
     expanded_path = _expand_placeholders_to_windows(windows_path, game_data)
 
     if "steam_app_id" in game_data:
@@ -430,7 +429,7 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
 
     if needs_proton and game_data.get("app_id_short"):
         game_id = str(game_data["app_id_short"])
-        if steamdeck_path == STEAMDECK_PATH:
+        if steamdeck_path == STEAM_COMPATDATA_DIR:
             proton_base = PathConverter.get_proton_path(game_id)
             final_path = (proton_base / relative_path) if proton_base else (steamdeck_path / game_id / "pfx" / "drive_c" / relative_path)
         else:

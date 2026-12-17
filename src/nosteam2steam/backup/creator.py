@@ -24,7 +24,8 @@ from nosteam2steam.backup.configs import (
 from nosteam2steam.backup.path_converter import PathConverter, transform_path_from_windows_to_proton
 from nosteam2steam.backup.saveset import SaveSpec, is_registry_path, split_patterns
 from nosteam2steam.backup.sync import SyncRecords, make_record
-from nosteam2steam.config import STEAMDECK_PATH, get_backups_directory
+from nosteam2steam.config import get_backups_directory
+from nosteam2steam.steam.environment import STEAM_COMPATDATA_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -223,7 +224,7 @@ def gbm_spec(gbm_config: Dict[str, Any], local_path: Path, pfx_dir: Optional[Pat
 def create_backup_from_gbm(game_name, gbm_config, backup_root_dir, game_data=None, alternative_appids=None):
     """Creates a backup described by a Game Backup Monitor configuration."""
     try:
-        raw_proton_path = transform_path_from_windows_to_proton(gbm_config["windows_path"], game_data, STEAMDECK_PATH)
+        raw_proton_path = transform_path_from_windows_to_proton(gbm_config["windows_path"], game_data, STEAM_COMPATDATA_DIR)
         proton_path = _resolve_alternative_proton_path(Path(raw_proton_path), game_data, alternative_appids)
         spec = gbm_spec(gbm_config, proton_path, _prefix_dir_for(game_data))
 

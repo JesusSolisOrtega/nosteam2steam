@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keeps the previous version of each backup (`.bak`) and writes temporary files outside the synced backups folder; the rollback menu also lists local-save snapshots.
 - Artwork downloads reuse HTTP connections and remember missing images for a week; the "updated artwork" count only counts games that received new files.
 - Importing the package has no side effects: directories, logging and the one-shot legacy migration are set up by the application entry point. Logging goes to a single rotating log file.
+- `config` no longer imports or re-exports the `steam` package: Steam paths, Proton and SteamID helpers live in `steam.environment`, `steam.compat` and `steam.ids` (`config.STEAMDECK_PATH` is now `steam.environment.STEAM_COMPATDATA_DIR`, `config.ROOT_PATH` is `STEAM_ROOT`).
 - Headless dialog backend (`NOSTEAM2STEAM_DIALOG=none`, implied by `--quiet` with CLI flags): no dialog is ever spawned.
 - Faster directory scanning (no extra `lstat` per directory; symlinked directories are skipped).
 - `requirements`: `py7zr>=1.0.0`; `lxml` removed (unused).

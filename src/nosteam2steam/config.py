@@ -110,15 +110,8 @@ YAML_FILE = os.path.join(SCRIPT_DIR, "manifest.yaml")
 XML_URL = "https://github.com/MikeMaximus/gbm-web/blob/gh-pages/GBM_Official.xml?raw=true"
 YAML_URL = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/master/data/manifest.yaml"
 
-# Saves related paths and Steam libraries (detected once in steam.environment)
-from nosteam2steam.steam import environment as _steam_env  # noqa: E402
-
-STEAM_ROOT = _steam_env.STEAM_ROOT
-STEAMDECK_PATH = STEAM_ROOT / "steamapps/compatdata"
-STEAM_USERDATA_DIR = _steam_env.STEAM_USERDATA_DIR
 DEFAULT_BACKUPS_PATH = Path.home() / "Backups"
 ALTERNATIVE_BACKUPS_PATH_FILE = SCRIPT_DIR / "alternative_backups_path.txt"
-ROOT_PATH = STEAM_ROOT
 
 
 def ensure_data_dirs() -> None:
@@ -336,38 +329,8 @@ LUTRIS_CONFIG_PATHS = [
 
 SERVICE_FILE = Path("~/.config/systemd/user/syncthingy.service").expanduser()
 
-# Steam environment, Proton runtimes and SteamID helpers (re-exported for compatibility)
-from nosteam2steam.steam.compat import get_latest_proton, get_latest_proton_ge, get_proton_version  # noqa: E402
-from nosteam2steam.steam.environment import (  # noqa: E402
-    CONFIG_VDF_PATH,
-    LOGINUSERS_PATH,
-    LOGINUSERS_PATHS,
-    PROTON_DIRS,
-    PROTON_GE_DIRS,
-    SHORTCUTS_FILE,
-    get_all_compatdata_dirs,
-    get_current_user,
-    get_shortcuts_path,
-    get_steam_library_folders,
-    get_steam_root,
-    get_user_config_dir,
-)
-from nosteam2steam.steam.ids import (
-    STEAMID64_BASE,
-    accountid_to_steamid64,
-    generate_app_id,
-    generate_preliminary_id,
-    generate_short_app_id,
-    generate_shortcut_id,
-    steamid64_to_accountid,
-)
-
 __all__ = [
     "SCRIPT_DIR",
-    "ROOT_PATH",
-    "STEAM_ROOT",
-    "STEAMDECK_PATH",
-    "STEAM_USERDATA_DIR",
     "DEFAULT_BACKUPS_PATH",
     "ALTERNATIVE_BACKUPS_PATH_FILE",
     "DEFAULT_SYNC_FOLDER",
@@ -402,26 +365,4 @@ __all__ = [
     "SNAPSHOTS_DIR",
     "LOG_FILE",
     "get_backups_directory",
-    "get_steam_root",
-    "get_steam_library_folders",
-    "get_all_compatdata_dirs",
-    "get_current_user",
-    "get_user_config_dir",
-    "get_shortcuts_path",
-    "get_proton_version",
-    "get_latest_proton",
-    "get_latest_proton_ge",
-    "CONFIG_VDF_PATH",
-    "LOGINUSERS_PATH",
-    "LOGINUSERS_PATHS",
-    "PROTON_DIRS",
-    "PROTON_GE_DIRS",
-    "SHORTCUTS_FILE",
-    "STEAMID64_BASE",
-    "accountid_to_steamid64",
-    "steamid64_to_accountid",
-    "generate_app_id",
-    "generate_short_app_id",
-    "generate_shortcut_id",
-    "generate_preliminary_id",
 ]

@@ -545,7 +545,7 @@ nosteam2steam/
 ├── atomic.py            # Zero-dependency atomic file writing and .bak creation context manager
 ├── desktop.py           # XDG desktop entry specification generator and system installer
 ├── i18n.py              # Internationalization engine, environment locale detection, and fallback
-├── config.py            # Paths and constants (no import side effects); logging/migration set-up
+├── config.py            # App paths and constants (no import side effects, no Steam detection); logging/migration set-up
 ├── dialogs.py           # Wizard dialogs and user maintenance options
 ├── services.py          # Systemd user service management for background Syncthing integration
 ├── ui.py                # Zenity / KDialog / headless dialogs, markup escaping, progress
@@ -563,7 +563,7 @@ When extending or modifying the codebase, the following architectural invariants
 2. **Filesystem Portability and Dynamic Root Detection:**
    Never assume fixed developer usernames or paths (such as `/home/<user>`). Paths must be dynamically resolved using:
    - `Path.home()` for user directory root.
-   - `nosteam2steam.config.ROOT_PATH` for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders).
+   - `nosteam2steam.steam.environment.STEAM_ROOT` (and `STEAM_COMPATDATA_DIR`) for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders). `config` never imports the `steam` package.
    - `nosteam2steam.config.get_nosteam2steam_dir()` for application data adhering to the XDG Base Directory specification (`~/.local/share/noSteam2Steam`).
 
 3. **Deterministic Error Handling and Structured Logging:**

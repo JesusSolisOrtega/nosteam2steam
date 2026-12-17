@@ -285,7 +285,10 @@ def add_games_to_shortcuts(
 
         save_shortcuts(shortcuts_path, shortcuts)
 
-        logger.info(f"Summary: {games_added} games added, {games_updated} games updated, {removed_count} games removed")
+        logger.info(
+            f"Summary: {games_added} shortcut(s) added, {removed_count} stale shortcut(s) removed, "
+            f"new artwork for {games_updated} game(s)"
+        )
     except Exception as e:
         logger.error(f"Error processing shortcuts.vdf file: {e}")
         return steam_id_mapping, games_added, 0

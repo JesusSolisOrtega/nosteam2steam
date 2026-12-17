@@ -99,7 +99,7 @@ def get_valid_paths(game_data, alternative_appids=None):
 
     logger.debug(f"Processed {len(processed_paths)} initial paths")
     filtered_paths = filter_valid_paths(processed_paths)
-    logger.info(f"✓ Game {game_data.get('app_id_short')}: {len(filtered_paths)} valid paths")
+    logger.debug(f"Game {game_data.get('app_id_short')}: {len(filtered_paths)} existing save path(s)")
 
     return filtered_paths
 
@@ -339,7 +339,7 @@ def verify_and_create_missing_backup(
     paths_with_info = get_valid_paths(game_data, alternative_appids)
 
     if not paths_with_info:
-        logger.info(f"✗ Game {game_name}: No valid paths")
+        logger.info(f"No save files found yet for {game_name}; nothing to back up")
         return False
 
     successes = 0

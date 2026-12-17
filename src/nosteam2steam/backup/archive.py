@@ -56,6 +56,12 @@ LAYOUT_VERSION = "2"
 LAYOUT_ELEMENT = "NoSteam2SteamLayout"
 UPDATED_BY = "NoSteam2Steam"
 
+# Plain LZMA2 at preset 3. py7zr's default (x86 BCJ + LZMA2 preset 7) runs single-threaded
+# at about 4 MB/s, so a 1.2 GB save took six minutes to back up; preset 3 is about five
+# times faster for roughly 10% larger archives. The BCJ filter only helps x86 executables,
+# never save data. Any 7-Zip (including GBM's) reads these archives.
+ARCHIVE_FILTERS: List[Dict[str, int]] = [{"id": py7zr.FILTER_LZMA2, "preset": 3}]
+
 PathLike = Union[str, Path]
 
 __all__ = [
@@ -498,12 +504,14 @@ def build_archive(
     archive.parent.mkdir(parents=True, exist_ok=True)
     temp_archive = staging_file_for(archive)
     try:
-        with py7zr.SevenZipFile(temp_archive, mode="w") as z:
-            for save_file in files:
-                z.write(save_file.path, arcname=save_file.rel)
+        with py7zr.SevenZipFile(temp_archive, mode="w", filters=ARCHIVE_FILTERS) as z:
+            # The manifest goes first: reading it then stops at the start of the solid
+            # block instead of decompressing the whole save.
+            z.writestr(xml_bytes, ARCHIVE_METADATA_NAME)
             if registry_text:
                 z.writestr(registry_text, ARCHIVE_REGISTRY_NAME)
-            z.writestr(xml_bytes, ARCHIVE_METADATA_NAME)
+            for save_file in files:
+                z.write(save_file.path, arcname=save_file.rel)
 
         # Decompressing the staged archive verifies every CRC and yields its real content hash.
         archive_hash = hash_archive_contents(temp_archive, spec)

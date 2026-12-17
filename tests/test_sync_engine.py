@@ -18,10 +18,11 @@ from nosteam2steam.backup.archive import (
     build_archive,
     hash_archive_contents,
     read_archive,
+    read_manifest_xml,
     restore_archive,
     xml_for_archive,
 )
-from nosteam2steam.backup.saveset import SaveSpec, hash_local_save
+from nosteam2steam.backup.saveset import ARCHIVE_METADATA_NAME, SaveSpec, hash_local_save
 from nosteam2steam.backup.sync import SyncAction, SyncOutcome, SyncRecord, make_record, plan_sync, sync_save
 from nosteam2steam.utils import compute_hash
 
@@ -539,6 +540,24 @@ class TestSnapshotPruning(TempDirTestCase):
         self.make("4", 500)  # larger than the whole budget on its own
         _prune(self.tmp / "snaps", keep=5, max_bytes=100)
         self.assertEqual(self.remaining(), ["4"])
+
+
+class TestArchiveCompression(TempDirTestCase):
+    def test_archives_use_plain_lzma2_without_the_x86_filter(self):
+        write(self.local / "slot.sav", b"save data " * 1000)
+        self.build()
+
+        with py7zr.SevenZipFile(self.archive, "r") as z:
+            self.assertEqual(z.archiveinfo().method_names, ["LZMA2"])
+        with read_archive(self.archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"save data " * 1000)
+
+    def test_manifest_is_the_first_member(self):
+        write(self.local / "slot.sav", b"slot")
+        self.build()
+        with py7zr.SevenZipFile(self.archive, "r") as z:
+            self.assertEqual(z.getnames()[0], ARCHIVE_METADATA_NAME)
+        self.assertIsNotNone(read_manifest_xml(self.archive))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Keeps the previous version of each backup (`.bak`) and writes temporary files outside the synced backups folder; the rollback menu also lists local-save snapshots.
+- Backups are compressed with plain LZMA2 (preset 3) instead of py7zr's default x86 filter + preset 7: about five times faster (a 1.2 GB save went from six minutes to about one) for archives roughly 10–15% larger. The GBM manifest is stored first, so reading it no longer decompresses the whole archive.
 - Artwork downloads reuse HTTP connections and remember missing images for a week; the "updated artwork" count only counts games that received new files.
 - Importing the package has no side effects: directories, logging and the one-shot legacy migration are set up by the application entry point. Logging goes to a single rotating log file.
 - `config` no longer imports or re-exports the `steam` package: Steam paths, Proton and SteamID helpers live in `steam.environment`, `steam.compat` and `steam.ids` (`config.STEAMDECK_PATH` is now `steam.environment.STEAM_COMPATDATA_DIR`, `config.ROOT_PATH` is `STEAM_ROOT`).

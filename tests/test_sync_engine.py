@@ -508,5 +508,38 @@ class TestStagingOutsideSyncedFolder(TempDirTestCase):
         self.assertEqual([p.name for p in self.archive.parent.iterdir()], ["Game.7z"])
 
 
+class TestSnapshotPruning(TempDirTestCase):
+    def make(self, stamp: str, size: int) -> Path:
+        archive = self.tmp / "snaps" / f"{stamp}.7z"
+        write(archive, b"x" * size)
+        archive.with_suffix(".json").write_text("{}")
+        return archive
+
+    def remaining(self):
+        return sorted(p.stem for p in (self.tmp / "snaps").glob("*.7z"))
+
+    def test_keeps_newest_count(self):
+        from nosteam2steam.backup.snapshots import _prune
+
+        for stamp in ("1", "2", "3", "4"):
+            self.make(stamp, 10)
+        _prune(self.tmp / "snaps", keep=2, max_bytes=1000)
+        self.assertEqual(self.remaining(), ["3", "4"])
+        self.assertEqual(sorted(p.stem for p in (self.tmp / "snaps").glob("*.json")), ["3", "4"])
+
+    def test_byte_budget_drops_older_snapshots_but_never_the_newest(self):
+        from nosteam2steam.backup.snapshots import _prune
+
+        self.make("1", 10)
+        self.make("2", 60)
+        self.make("3", 50)
+        _prune(self.tmp / "snaps", keep=5, max_bytes=100)
+        self.assertEqual(self.remaining(), ["3"])
+
+        self.make("4", 500)  # larger than the whole budget on its own
+        _prune(self.tmp / "snaps", keep=5, max_bytes=100)
+        self.assertEqual(self.remaining(), ["4"])
+
+
 if __name__ == "__main__":
     unittest.main()

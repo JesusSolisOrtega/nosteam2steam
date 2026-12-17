@@ -18,6 +18,9 @@ from nosteam2steam.backup.saveset import SaveSpec
 logger = logging.getLogger(__name__)
 
 SNAPSHOTS_PER_GAME = 5
+# Disk budget for one game's snapshots. The newest snapshot is always kept, whatever its
+# size; older ones are dropped once the budget is used up.
+SNAPSHOT_BYTES_PER_GAME = 2 * 1024**3
 _UNSAFE_CHARS = re.compile(r"[^\w .\-\[\]()]+", re.UNICODE)
 
 
@@ -103,11 +106,19 @@ def create_snapshot(spec: SaveSpec, game_name: str, keep: int = SNAPSHOTS_PER_GA
     return archive
 
 
-def _prune(folder: Path, keep: int) -> None:
-    archives = sorted(folder.glob("*.7z"), reverse=True)
-    for old in archives[keep:]:
-        old.unlink(missing_ok=True)
-        old.with_suffix(".json").unlink(missing_ok=True)
+def _prune(folder: Path, keep: int, max_bytes: int = SNAPSHOT_BYTES_PER_GAME) -> None:
+    """Keeps at most ``keep`` snapshots (newest first) within ``max_bytes``; never the newest."""
+    used = 0
+    for index, archive in enumerate(sorted(folder.glob("*.7z"), reverse=True)):
+        try:
+            size = archive.stat().st_size
+        except OSError:
+            continue
+        used += size
+        if index == 0 or (index < keep and used <= max_bytes):
+            continue
+        archive.unlink(missing_ok=True)
+        archive.with_suffix(".json").unlink(missing_ok=True)
 
 
 def list_snapshots(game_name: Optional[str] = None) -> List[Snapshot]:

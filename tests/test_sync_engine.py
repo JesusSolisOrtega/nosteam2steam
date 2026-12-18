@@ -621,5 +621,80 @@ class TestStreamingArchiveHash(TempDirTestCase):
             hash_archive_contents(self.archive, self.spec())
 
 
+class TestDifferentialRestore(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = patch("nosteam2steam.backup.snapshots.snapshots_root", return_value=self.tmp / "snapshots")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def snapshots(self):
+        from nosteam2steam.backup.snapshots import list_snapshots
+
+        return list_snapshots("Game")
+
+    def test_only_differing_files_are_written_and_snapshotted(self):
+        write(self.local / "big.sav", b"unchanged" * 1000)
+        write(self.local / "slot.sav", b"from backup")
+        write(self.local / "gone.sav", b"removed later on the other device")
+        self.build()
+        (self.local / "gone.sav").unlink()
+        self.build()
+        write(self.local / "slot.sav", b"local progress")
+        write(self.local / "gone.sav", b"local only")
+        os.utime(self.local / "big.sav", ns=(1_000_000_000, 1_000_000_000))
+
+        result = restore_archive(self.archive, self.spec(), game_name="Game")
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.restored_files, 1)
+        self.assertEqual(tree(self.local), {"big.sav": b"unchanged" * 1000, "slot.sav": b"from backup"})
+        self.assertEqual((self.local / "big.sav").stat().st_mtime_ns, 1_000_000_000)
+        snapshots = self.snapshots()
+        self.assertEqual(len(snapshots), 1)
+        self.assertTrue(snapshots[0].partial)
+        with read_archive(snapshots[0].archive) as contents:
+            self.assertEqual(sorted(contents.files), ["gone.sav", "slot.sav"])
+
+    def test_rolling_back_a_partial_snapshot_undoes_the_restore(self):
+        from nosteam2steam.backup.snapshots import restore_snapshot
+
+        write(self.local / "keep.sav", b"same")
+        write(self.local / "slot.sav", b"from backup")
+        write(self.local / "new.sav", b"created by the restore")
+        self.build()
+        (self.local / "new.sav").unlink()
+        write(self.local / "slot.sav", b"local progress")
+        write(self.local / "local_only.sav", b"mine")
+        before = tree(self.local)
+
+        self.assertTrue(restore_archive(self.archive, self.spec(), game_name="Game").success)
+        self.assertNotEqual(tree(self.local), before)
+        snapshot = self.snapshots()[0]
+        self.assertEqual(snapshot.created, ("new.sav",))
+
+        self.assertTrue(restore_snapshot(snapshot))
+        self.assertEqual(tree(self.local), before)
+
+    def test_identical_save_writes_nothing_and_takes_no_snapshot(self):
+        write(self.local / "slot.sav", b"same")
+        self.build()
+        result = restore_archive(self.archive, self.spec(), game_name="Game")
+        self.assertTrue(result.success)
+        self.assertEqual(result.restored_files, 0)
+        self.assertIsNone(result.snapshot_path)
+        self.assertEqual(self.snapshots(), [])
+
+    def test_restore_that_only_adds_files_needs_no_snapshot(self):
+        write(self.local / "slot.sav", b"same")
+        write(self.local / "extra.sav", b"new on the other device")
+        self.build()
+        (self.local / "extra.sav").unlink()
+        result = restore_archive(self.archive, self.spec(), game_name="Game")
+        self.assertTrue(result.success)
+        self.assertIsNone(result.snapshot_path)
+        self.assertEqual(tree(self.local), {"slot.sav": b"same", "extra.sav": b"new on the other device"})
+
+
 if __name__ == "__main__":
     unittest.main()

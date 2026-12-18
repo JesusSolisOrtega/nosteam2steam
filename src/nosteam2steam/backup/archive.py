@@ -17,6 +17,7 @@ Guarantees:
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
+import filecmp
 import hashlib
 import itertools
 import logging
@@ -26,7 +27,7 @@ import shutil
 import tempfile
 import threading
 import time
-from typing import Callable, Dict, Generic, Iterator, List, Optional, Tuple, TypeVar, Union
+from typing import Callable, Collection, Dict, Generic, Iterable, Iterator, List, Optional, Tuple, TypeVar, Union
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -551,14 +552,19 @@ def build_archive(
     xml_bytes: bytes,
     *,
     rotate: bool = True,
+    only: Optional[Collection[str]] = None,
 ) -> BuildResult:
     """Writes the local save set into ``archive_path`` atomically.
 
+    ``only`` restricts the archive to those relative paths (partial snapshots).
     Raises :class:`NothingToArchiveError` when there is nothing to save and ``OSError``
     on I/O problems. The previous archive is never modified on failure.
     """
     archive = Path(archive_path)
     files = spec.resolve_local()
+    if only is not None:
+        wanted = set(only)
+        files = [f for f in files if f.rel in wanted]
     registry_text = spec.export_registry() if spec.is_registry else None
     if not files and not registry_text:
         raise NothingToArchiveError(f"No save files found in {spec.base}")
@@ -616,20 +622,67 @@ def _local_has_content(spec: SaveSpec) -> bool:
     return bool(spec.resolve_local())
 
 
+def _same_content(source: Path, target: Path) -> bool:
+    try:
+        return target.is_file() and filecmp.cmp(source, target, shallow=False)
+    except OSError:
+        return False
+
+
+def _files_to_remove(spec: SaveSpec, entries: Dict[str, Path], mirror: bool, remove: Iterable[str]) -> Dict[str, Path]:
+    """Local files of the save set that the restore deletes."""
+    removals: Dict[str, Path] = {}
+    if mirror:
+        removals.update({f.rel: f.path for f in spec.resolve_local() if f.rel not in entries})
+    for rel in remove:
+        path = spec.local_path_for(rel)
+        if rel not in entries and path.is_file():
+            removals[rel] = path
+    return removals
+
+
+def _protect_local_save(
+    spec: SaveSpec, game_name: str, overwritten: List[str], removals: Dict[str, Path], created: List[str]
+) -> Tuple[bool, Optional[Path]]:
+    """Snapshots what a restore is about to overwrite or delete.
+
+    Folder and pattern saves keep only those files (plus the list of files the restore
+    creates, so a rollback can remove them); single-file and registry saves keep
+    everything. Returns ``(ok, snapshot_path)``; nothing to protect is ``(True, None)``.
+    """
+    from nosteam2steam.backup.snapshots import create_snapshot
+
+    if spec.kind in (KIND_FOLDER, KIND_PATTERN):
+        protect = set(overwritten) | set(removals)
+        if not protect:
+            return True, None
+        path = create_snapshot(spec, game_name, only=protect, created=created)
+    else:
+        if not _local_has_content(spec):
+            return True, None
+        path = create_snapshot(spec, game_name)
+    return path is not None, path
+
+
 def restore_archive(
     archive_path: PathLike,
     spec: SaveSpec,
     *,
     game_name: str = "",
     take_snapshot: bool = True,
+    mirror: Optional[bool] = None,
+    remove: Iterable[str] = (),
 ) -> RestoreResult:
     """Restores an archive over the local save described by ``spec``.
 
     1. Decompress and CRC-check the archive in a staging directory.
-    2. Snapshot the current local save (when it has content).
-    3. Write every archived file atomically and, for archives written by this tool,
-       remove local files of the save set that the archive no longer contains.
-    4. Merge the registry section for registry saves.
+    2. Work out which local files differ from the archive and which ones go away:
+       with ``mirror`` (default for archives written by this tool) local files of the
+       save set missing from the archive, plus any path listed in ``remove``.
+    3. Snapshot the local files about to be overwritten or deleted.
+    4. Write the differing files atomically and delete the ones that go away; identical
+       files are left untouched.
+    5. Merge the registry section for registry saves.
     """
     archive = Path(archive_path)
     try:
@@ -642,29 +695,31 @@ def restore_archive(
                 logger.error(msg)
                 return RestoreResult(success=False, error=msg)
 
-            snapshot_path: Optional[Path] = None
-            if take_snapshot and _local_has_content(spec):
-                from nosteam2steam.backup.snapshots import create_snapshot
+            if mirror is None:
+                mirror = spec.kind in (KIND_FOLDER, KIND_PATTERN) and contents.layout_version == LAYOUT_VERSION
+            writes = {rel: src for rel, src in entries.items() if not _same_content(src, spec.local_path_for(rel))}
+            overwritten = [rel for rel in writes if spec.local_path_for(rel).exists()]
+            created = [rel for rel in writes if not spec.local_path_for(rel).exists()]
+            removals = _files_to_remove(spec, entries, mirror, remove)
 
-                snapshot_path = create_snapshot(spec, game_name or archive.stem)
-                if snapshot_path is None:
+            snapshot_path: Optional[Path] = None
+            if take_snapshot:
+                ok, snapshot_path = _protect_local_save(spec, game_name or archive.stem, overwritten, removals, created)
+                if not ok:
                     msg = f"Could not snapshot local save before restoring {archive.name}; restore aborted"
                     logger.error(msg)
                     return RestoreResult(success=False, error=msg)
 
-            for rel, source in entries.items():
+            for rel, source in writes.items():
                 _copy_atomic(source, spec.local_path_for(rel))
-
-            mirror = spec.kind in (KIND_FOLDER, KIND_PATTERN) and contents.layout_version == LAYOUT_VERSION
-            if mirror:
-                restored = {rel for rel in entries}
-                for local_file in spec.resolve_local():
-                    if local_file.rel not in restored:
-                        try:
-                            local_file.path.unlink()
-                            logger.info(f"Removed {local_file.path} (not present in restored backup)")
-                        except OSError as e:
-                            logger.warning(f"Could not remove stale save file {local_file.path}: {e}")
+            for path in removals.values():
+                try:
+                    path.unlink()
+                    logger.info(f"Removed {path} (not present in restored backup)")
+                except OSError as e:
+                    logger.warning(f"Could not remove stale save file {path}: {e}")
+            if entries:
+                logger.debug(f"Restored {len(writes)} of {len(entries)} file(s), removed {len(removals)}")
 
             if registry_text:
                 from nosteam2steam.backup.registry import merge_proton_registry_section
@@ -678,7 +733,7 @@ def restore_archive(
                         return RestoreResult(
                             success=False,
                             snapshot_path=snapshot_path,
-                            restored_files=len(entries),
+                            restored_files=len(writes),
                             error="Registry merge failed",
                         )
     except Exception as e:
@@ -691,7 +746,7 @@ def restore_archive(
         local_hash=hash_local_save(spec),
         archive_hash=archive_hash,
         snapshot_path=snapshot_path,
-        restored_files=len(entries),
+        restored_files=len(writes),
     )
 
 

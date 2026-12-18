@@ -3,6 +3,10 @@
 Snapshots live in the application data directory (not in the synchronized backups
 folder), are GBM-compatible 7z archives, and carry a JSON sidecar describing where
 the save lives so they can be restored later from the save manager.
+
+Folder saves are snapshotted partially: only the files a restore overwrites or deletes,
+plus the list of files it creates. Rolling back writes those files back and removes the
+created ones, leaving the rest of the save alone.
 """
 
 from dataclasses import dataclass
@@ -11,7 +15,7 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import List, Optional
+from typing import Collection, Dict, Iterable, List, Optional, Tuple
 
 from nosteam2steam.backup.saveset import SaveSpec
 
@@ -30,6 +34,8 @@ class Snapshot:
     archive: Path
     created_at: str
     spec: SaveSpec
+    partial: bool = False
+    created: Tuple[str, ...] = ()
 
 
 def snapshots_root() -> Path:
@@ -67,8 +73,18 @@ def _spec_from_dict(data: dict) -> SaveSpec:
     )
 
 
-def create_snapshot(spec: SaveSpec, game_name: str, keep: int = SNAPSHOTS_PER_GAME) -> Optional[Path]:
-    """Archives the current local save; returns the snapshot path or ``None`` on failure."""
+def create_snapshot(
+    spec: SaveSpec,
+    game_name: str,
+    keep: int = SNAPSHOTS_PER_GAME,
+    *,
+    only: Optional[Collection[str]] = None,
+    created: Iterable[str] = (),
+) -> Optional[Path]:
+    """Archives the local save (or the files in ``only``); returns its path or ``None`` on failure.
+
+    ``created`` lists the files the coming restore adds, so a rollback can remove them.
+    """
     from nosteam2steam.backup.archive import NothingToArchiveError, build_archive, xml_for_archive
 
     folder = snapshots_root() / _safe_name(game_name)
@@ -85,7 +101,7 @@ def create_snapshot(spec: SaveSpec, game_name: str, keep: int = SNAPSHOTS_PER_GA
         "ExcludeList": ":".join(spec.exclude),
     }
     try:
-        build_archive(spec, archive, xml_for_archive(metadata), rotate=False)
+        build_archive(spec, archive, xml_for_archive(metadata), rotate=False, only=only)
     except NothingToArchiveError:
         return None
     except Exception as e:
@@ -93,14 +109,15 @@ def create_snapshot(spec: SaveSpec, game_name: str, keep: int = SNAPSHOTS_PER_GA
         return None
 
     sidecar = archive.with_suffix(".json")
-    sidecar.write_text(
-        json.dumps(
-            {"game_name": game_name, "created_at": datetime.now().isoformat(), "spec": _spec_to_dict(spec)},
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    data: Dict[str, object] = {
+        "game_name": game_name,
+        "created_at": datetime.now().isoformat(),
+        "spec": _spec_to_dict(spec),
+    }
+    if only is not None:
+        data["partial"] = True
+        data["created"] = sorted(created)
+    sidecar.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info(f"Safety snapshot of local save for {game_name}: {archive}")
     _prune(folder, keep)
     return archive
@@ -141,6 +158,8 @@ def list_snapshots(game_name: Optional[str] = None) -> List[Snapshot]:
                         archive=archive,
                         created_at=data.get("created_at", ""),
                         spec=_spec_from_dict(data["spec"]),
+                        partial=bool(data.get("partial", False)),
+                        created=tuple(data.get("created") or ()),
                     )
                 )
             except (OSError, ValueError, KeyError) as e:
@@ -153,4 +172,14 @@ def restore_snapshot(snapshot: Snapshot) -> bool:
     """Restores a snapshot over the current local save (snapshotting it first)."""
     from nosteam2steam.backup.archive import restore_archive
 
-    return restore_archive(snapshot.archive, snapshot.spec, game_name=snapshot.game_name).success
+    if snapshot.partial:
+        result = restore_archive(
+            snapshot.archive,
+            snapshot.spec,
+            game_name=snapshot.game_name,
+            mirror=False,
+            remove=snapshot.created,
+        )
+    else:
+        result = restore_archive(snapshot.archive, snapshot.spec, game_name=snapshot.game_name)
+    return result.success

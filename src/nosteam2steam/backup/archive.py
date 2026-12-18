@@ -17,6 +17,7 @@ Guarantees:
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
+import hashlib
 import itertools
 import logging
 import os
@@ -25,7 +26,7 @@ import shutil
 import tempfile
 import threading
 import time
-from typing import Dict, Iterator, List, Optional, Tuple, Union
+from typing import Callable, Dict, Generic, Iterator, List, Optional, Tuple, TypeVar, Union
 import uuid
 import xml.etree.ElementTree as ET
 
@@ -36,10 +37,13 @@ from nosteam2steam.backup.metadata import build_gbm_xml_root, load_metadata_from
 from nosteam2steam.backup.saveset import (
     ARCHIVE_METADATA_NAME,
     ARCHIVE_REGISTRY_NAME,
+    EMPTY_FILE_DIGEST,
     KIND_FILE,
     KIND_FOLDER,
     KIND_PATTERN,
+    FileDigest,
     SaveSpec,
+    combine_content_hash,
     compute_content_hash,
     hash_local_save,
     normalize_member_name,
@@ -114,12 +118,20 @@ class ArchiveContents:
 
     def save_entries(self, spec: SaveSpec) -> Dict[str, Path]:
         """Entries that belong to ``spec``; a single-file save accepts its only file."""
-        entries = {rel: path for rel, path in self.files.items() if spec.matches(rel)}
-        if spec.kind == KIND_FILE and not entries:
-            candidates = [rel for rel in self.files if "/" not in rel]
-            if len(candidates) == 1:
-                entries = {spec.target_name or candidates[0]: self.files[candidates[0]]}
-        return entries
+        return _select_save_entries(self.files, spec)
+
+
+_T = TypeVar("_T")
+
+
+def _select_save_entries(members: Dict[str, _T], spec: SaveSpec) -> Dict[str, _T]:
+    """Archive members that belong to ``spec``; a single-file save accepts its only file."""
+    entries = {rel: value for rel, value in members.items() if spec.matches(rel)}
+    if spec.kind == KIND_FILE and not entries:
+        candidates = [rel for rel in members if "/" not in rel]
+        if len(candidates) == 1:
+            entries = {spec.target_name or candidates[0]: members[candidates[0]]}
+    return entries
 
 
 @dataclass(frozen=True)
@@ -345,55 +357,89 @@ class _DiskWriter(Py7zIO):
             self._fh.close()
 
 
-class _DiskWriterFactory(WriterFactory):
-    """Creates one staging file per member.
+class _DigestWriter(Py7zIO):
+    """Hashes one archive member as it is decompressed, without storing it.
+
+    ``keep`` also keeps the bytes (only for the small registry export).
+    """
+
+    def __init__(self, keep: bool = False) -> None:
+        self._hasher = hashlib.blake2b(digest_size=32)
+        self._size = 0
+        self._data: Optional[bytearray] = bytearray() if keep else None
+
+    def write(self, s: Union[bytes, bytearray]) -> int:
+        self._hasher.update(s)
+        self._size += len(s)
+        if self._data is not None:
+            self._data += s
+        return len(s)
+
+    def read(self, size: Optional[int] = None) -> bytes:
+        return bytes(self._data or b"")
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return 0
+
+    def flush(self) -> None:
+        pass
+
+    def size(self) -> int:
+        return self._size
+
+    @property
+    def digest(self) -> FileDigest:
+        return self._size, self._hasher.digest()
+
+    def text(self) -> str:
+        return bytes(self._data or b"").decode("utf-8", errors="replace")
+
+
+_W = TypeVar("_W", bound=Py7zIO)
+
+
+class _CollectingFactory(WriterFactory, Generic[_W]):
+    """Creates one writer per member and remembers it by member name.
 
     py7zr decompresses independent 7z folders (e.g. blocks appended by old versions) in
     parallel threads, so ``create`` must be thread-safe.
     """
 
-    def __init__(self, root: Path) -> None:
-        self.root = root
-        self.products: Dict[str, _DiskWriter] = {}
+    def __init__(self, make: Callable[[str], _W]) -> None:
+        self.products: Dict[str, _W] = {}
+        self._make = make
         self._lock = threading.Lock()
-        self._counter = itertools.count()
 
     def create(self, filename: str) -> Py7zIO:
+        name = normalize_member_name(filename)
         with self._lock:
-            writer = _DiskWriter(self.root / f"{next(self._counter):06d}.part")
-            self.products[normalize_member_name(filename)] = writer
+            writer = self._make(name)
+            self.products[name] = writer
         return writer
 
-    def close_all(self) -> None:
-        for writer in self.products.values():
-            writer.close()
 
-
-def _latest_entries(
-    members: List[Tuple[str, int]], products: Dict[str, _DiskWriter], root: Path
-) -> Dict[str, Path]:
-    """Maps member names to the newest decompressed copy.
+def _latest_members(members: List[Tuple[str, int]], products: Dict[str, _W]) -> Dict[str, Optional[_W]]:
+    """Maps member names to the writer of their newest copy (``None``: empty member).
 
     py7zr renames repeated members deterministically (``name``, ``name_0``, ``name_1``…
     in archive order), so the last occurrence of ``name`` repeated ``k`` times is
-    ``name_{k-2}``.
+    ``name_{k-2}``. Empty members may never get a writer.
     """
     seen: Dict[str, int] = {}
-    latest: Dict[str, Path] = {}
-    for index, (name, size) in enumerate(members):
+    latest: Dict[str, Optional[_W]] = {}
+    for name, size in members:
         occurrence = seen.get(name, 0)
         seen[name] = occurrence + 1
         out_name = name if occurrence == 0 else f"{name}_{occurrence - 1}"
         writer = products.get(normalize_member_name(out_name))
-        if writer is not None:
-            path = writer.path
-        elif size == 0:
-            path = root / f"empty_{index:06d}.part"
-            path.touch()
-        else:
+        if writer is None and size != 0:
             raise OSError(f"Member {name!r} was not decompressed")
-        latest[normalize_member_name(name)] = path
+        latest[normalize_member_name(name)] = writer
     return latest
+
+
+def _list_members(z: py7zr.SevenZipFile) -> List[Tuple[str, int]]:
+    return [(info.filename, int(info.uncompressed or 0)) for info in z.list() if not info.is_directory]
 
 
 @contextmanager
@@ -401,15 +447,24 @@ def read_archive(archive_path: PathLike) -> Iterator[ArchiveContents]:
     """Decompresses an archive into a temporary directory (CRC-checked)."""
     with tempfile.TemporaryDirectory(prefix="nosteam2steam-read-", dir=staging_root()) as tmp:
         root = Path(tmp)
-        factory = _DiskWriterFactory(root)
+        counter = itertools.count()
+        factory = _CollectingFactory(lambda _name: _DiskWriter(root / f"{next(counter):06d}.part"))
         try:
             with py7zr.SevenZipFile(archive_path, mode="r") as z:
-                members = [(info.filename, int(info.uncompressed or 0)) for info in z.list() if not info.is_directory]
+                members = _list_members(z)
                 z.extractall(factory=factory)
         finally:
-            factory.close_all()
+            for writer in factory.products.values():
+                writer.close()
 
-        files = _latest_entries(members, factory.products, root)
+        files: Dict[str, Path] = {}
+        for index, (name, latest) in enumerate(_latest_members(members, factory.products).items()):
+            if latest is None:
+                empty = root / f"empty_{index:06d}.part"
+                empty.touch()
+                files[name] = empty
+            else:
+                files[name] = latest.path
         registry_path = files.pop(ARCHIVE_REGISTRY_NAME, None)
         metadata_path = files.pop(ARCHIVE_METADATA_NAME, None)
         contents = ArchiveContents(
@@ -435,11 +490,23 @@ def read_manifest_xml(archive_path: PathLike) -> Optional[bytes]:
 
 
 def hash_archive_contents(archive_path: PathLike, spec: SaveSpec) -> Optional[str]:
-    """Content hash of the save set stored in an archive (comparable to local hashes)."""
-    with read_archive(archive_path) as contents:
-        entries = contents.save_entries(spec)
-        registry = contents.registry_text if spec.is_registry else None
-        return compute_content_hash(entries.items(), registry)
+    """Content hash of the save set stored in an archive (comparable to local hashes).
+
+    Members are hashed while they are decompressed (and CRC-checked); nothing is
+    written to disk.
+    """
+    factory = _CollectingFactory(lambda name: _DigestWriter(keep=name.startswith(ARCHIVE_REGISTRY_NAME)))
+    with py7zr.SevenZipFile(archive_path, mode="r") as z:
+        members = _list_members(z)
+        z.extractall(factory=factory)
+
+    latest = _latest_members(members, factory.products)
+    registry_writer = latest.pop(ARCHIVE_REGISTRY_NAME, None)
+    latest.pop(ARCHIVE_METADATA_NAME, None)
+    digests = {name: writer.digest if writer else EMPTY_FILE_DIGEST for name, writer in latest.items()}
+    entries = _select_save_entries(digests, spec)
+    registry = registry_writer.text() if spec.is_registry and registry_writer else None
+    return combine_content_hash(entries.items(), registry)
 
 
 # --------------------------------------------------------------------------- writing

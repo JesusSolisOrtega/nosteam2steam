@@ -324,8 +324,8 @@ Every archive also contains `_gbm_backup_metadata.xml`. Archives written by 2.1+
 
 `nosteam2steam.backup.sync.plan_sync` is a pure function of three facts:
 
-* the **content hash** of the local save set (BLAKE2b over sorted relative paths, sizes and contents; registry exports are normalized to ignore timestamps),
-* the content hash of the save set stored in the archive (same algorithm, so both sides are comparable),
+* the **content hash** of the local save set (BLAKE2b over the sorted relative paths, sizes and per-file BLAKE2b digests; registry exports are normalized to ignore timestamps),
+* the content hash of the save set stored in the archive (same algorithm, so both sides are comparable; members are hashed while they are decompressed, never extracted to disk),
 * the sync record written after the last successful synchronization.
 
 | Situation | Action |

@@ -35,6 +35,10 @@ KIND_REGISTRY = "registry"
 # Version of the content hash stored in sync records (1 = legacy archive/dir hashes).
 CONTENT_HASH_FORMAT = 2
 
+# (size, BLAKE2b digest) of one file's content.
+FileDigest = Tuple[int, bytes]
+EMPTY_FILE_DIGEST: FileDigest = (0, hashlib.blake2b(digest_size=32).digest())
+
 _CHUNK = 1024 * 1024
 _REG_HEADER_TS = re.compile(r"^(\[.*\])\s+\d+\s*$")
 
@@ -252,23 +256,30 @@ def normalize_registry_text(text: Optional[str]) -> str:
     return "\n".join(lines)
 
 
-def compute_content_hash(
-    files: Iterable[Tuple[str, Path]],
+def file_digest(path: Path) -> FileDigest:
+    """Size and BLAKE2b digest of a file's content."""
+    hasher = hashlib.blake2b(digest_size=32)
+    size = 0
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(_CHUNK), b""):
+            hasher.update(block)
+            size += len(block)
+    return size, hasher.digest()
+
+
+def combine_content_hash(
+    digests: Iterable[Tuple[str, FileDigest]],
     registry_text: Optional[str] = None,
 ) -> Optional[str]:
-    """Hashes a save set by relative path and content; ``None`` when the set is empty.
+    """Hashes a save set from per-file digests; ``None`` when the set is empty.
 
-    The same function hashes local saves and archive contents, so equal saves produce
-    equal hashes on every device regardless of timestamps or archive layout.
+    Built from one digest per file, so an archive can be hashed while it is decompressed,
+    member by member and in any order, without writing its files to disk.
     """
     hasher = hashlib.blake2b(digest_size=32)
     count = 0
-    for rel, path in sorted(files, key=lambda item: item[0]):
-        size = path.stat().st_size
-        hasher.update(b"F\0" + rel.encode("utf-8") + b"\0" + str(size).encode("ascii") + b"\0")
-        with open(path, "rb") as handle:
-            for block in iter(lambda: handle.read(_CHUNK), b""):
-                hasher.update(block)
+    for rel, (size, digest) in sorted(digests, key=lambda item: item[0]):
+        hasher.update(b"F\0" + rel.encode("utf-8") + b"\0" + str(size).encode("ascii") + b"\0" + digest)
         count += 1
 
     registry = normalize_registry_text(registry_text)
@@ -277,6 +288,18 @@ def compute_content_hash(
         count += 1
 
     return hasher.hexdigest() if count else None
+
+
+def compute_content_hash(
+    files: Iterable[Tuple[str, Path]],
+    registry_text: Optional[str] = None,
+) -> Optional[str]:
+    """Hashes a save set by relative path and content; ``None`` when the set is empty.
+
+    Local saves and archive contents hash the same way, so equal saves produce equal
+    hashes on every device regardless of timestamps or archive layout.
+    """
+    return combine_content_hash(((rel, file_digest(path)) for rel, path in files), registry_text)
 
 
 def hash_local_save(spec: SaveSpec) -> Optional[str]:

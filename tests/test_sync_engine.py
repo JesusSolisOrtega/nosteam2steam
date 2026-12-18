@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 import py7zr
+from py7zr.exceptions import ArchiveError
 
 from nosteam2steam.backup.archive import (
     LAYOUT_ELEMENT,
@@ -22,7 +23,13 @@ from nosteam2steam.backup.archive import (
     restore_archive,
     xml_for_archive,
 )
-from nosteam2steam.backup.saveset import ARCHIVE_METADATA_NAME, SaveSpec, hash_local_save
+from nosteam2steam.backup.saveset import (
+    ARCHIVE_METADATA_NAME,
+    ARCHIVE_REGISTRY_NAME,
+    SaveSpec,
+    compute_content_hash,
+    hash_local_save,
+)
 from nosteam2steam.backup.sync import SyncAction, SyncOutcome, SyncRecord, make_record, plan_sync, sync_save
 from nosteam2steam.utils import compute_hash
 
@@ -558,6 +565,60 @@ class TestArchiveCompression(TempDirTestCase):
         with py7zr.SevenZipFile(self.archive, "r") as z:
             self.assertEqual(z.getnames()[0], ARCHIVE_METADATA_NAME)
         self.assertIsNotNone(read_manifest_xml(self.archive))
+
+
+class TestStreamingArchiveHash(TempDirTestCase):
+    def setUp(self):
+        super().setUp()
+        self.stage = self.tmp / "app-tmp"
+        self.stage.mkdir()
+        patcher = patch("nosteam2steam.backup.archive.staging_root", return_value=self.stage)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_archive_hash_matches_local_hash_without_writing_to_disk(self):
+        write(self.local / "slot.sav", b"slot")
+        write(self.local / "profiles/p1/b.sav", b"b" * 5000)
+        write(self.local / "empty.flag", b"")
+        result = self.build()
+        self.assertEqual(result.archive_hash, hash_local_save(self.spec()))
+
+        with patch("nosteam2steam.backup.archive.read_archive", side_effect=AssertionError("extracted to disk")):
+            self.assertEqual(hash_archive_contents(self.archive, self.spec()), result.local_hash)
+        self.assertEqual(list(self.stage.iterdir()), [])
+
+    def test_hash_uses_the_newest_copy_of_repeated_members(self):
+        write(self.local / "slot.sav", b"newest")
+        expected = hash_local_save(self.spec())
+        self.archive.parent.mkdir(parents=True)
+        with py7zr.SevenZipFile(self.archive, "w") as z:
+            z.writestr(b"old", "slot.sav")
+        with py7zr.SevenZipFile(self.archive, "a") as z:
+            z.writestr(b"newest", "slot.sav")
+        self.assertEqual(hash_archive_contents(self.archive, self.spec()), expected)
+
+    def test_registry_text_is_part_of_the_hash(self):
+        spec = SaveSpec.from_metadata(self.tmp, original_path="<winreg>HKCU\\Software\\Game", pfx_dir=self.tmp)
+        self.archive.parent.mkdir(parents=True)
+        hashes = []
+        for text in ("[Software\\\\Game] 1700000000\n\"a\"=\"1\"\n", "[Software\\\\Game] 1800000000\n\"a\"=\"2\"\n"):
+            with py7zr.SevenZipFile(self.archive, "w") as z:
+                z.writestr(text.encode(), ARCHIVE_REGISTRY_NAME)
+            with read_archive(self.archive) as contents:
+                expected = compute_content_hash([], contents.registry_text)
+            self.assertIsNotNone(expected)
+            self.assertEqual(hash_archive_contents(self.archive, spec), expected)
+            hashes.append(expected)
+        self.assertNotEqual(hashes[0], hashes[1])
+
+    def test_corrupted_data_raises_instead_of_hashing(self):
+        write(self.local / "slot.sav", os.urandom(200_000))
+        self.build()
+        data = bytearray(self.archive.read_bytes())
+        data[len(data) // 2] ^= 0xFF
+        self.archive.write_bytes(bytes(data))
+        with self.assertRaises(ArchiveError):
+            hash_archive_contents(self.archive, self.spec())
 
 
 if __name__ == "__main__":

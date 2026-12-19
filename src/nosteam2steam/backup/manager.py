@@ -103,12 +103,18 @@ def _sync_game(
     for backup in backups:
         archive: Path = backup["file"]
         metadata = _resolve_backup_metadata(archive, backup.get("metadata"))
-        if not metadata or not metadata.get("original_path"):
+        if not metadata or metadata.get("original_path") is None:
             logger.error(f"Missing metadata for {archive}")
             report.failed.append(game_name)
             continue
         metadata = {**metadata, "game_name": metadata.get("game_name", game_name)}
-        result = sync_save(game_name, archive, _spec_for_backup(metadata, game_data), metadata, game_record, resolver)
+        try:
+            spec = _spec_for_backup(metadata, game_data)
+        except ValueError as e:
+            logger.error(f"Cannot locate the local save of {game_name} for {archive.name}: {e}")
+            report.failed.append(game_name)
+            continue
+        result = sync_save(game_name, archive, spec, metadata, game_record, resolver)
         if result.outcome in (SyncOutcome.PUSHED, SyncOutcome.PULLED, SyncOutcome.UNCHANGED):
             report.synced += 1
             report.pushed += result.outcome == SyncOutcome.PUSHED

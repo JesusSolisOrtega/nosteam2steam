@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Games with the same folder name in two sync folders overwrote each other.**
 - **Data cleared by the user came back:** legacy JSON files were re-imported whenever a table was empty; the import now runs once per database.
 - **Offline start-up recursed forever** when the manifests could not be downloaded.
+- **GBM relative save paths were looked up in the wrong place:** paths such as `save` or `..\save` (about a third of the official GBM list) were resolved under the prefix's `drive_c` instead of the game's executable folder, as GBM does; an empty GBM path (save next to the executable) was rejected.
+- **A save path that could not be resolved became relative to the working directory** (or `<base>/save` became `/save`); such paths are now refused and reported.
 - Archive members or snapshot entries with `..` are refused instead of being resolved outside the save folder, and a partial snapshot that cannot hold every file it should protect aborts the restore.
 - Dialog texts containing `<`, `>` or `&` (game names, paths) broke Zenity markup; KDialog checklists split labels with spaces.
 - The `noSteam2Steam` data folder was not ignored by the game scanner (case mismatch).

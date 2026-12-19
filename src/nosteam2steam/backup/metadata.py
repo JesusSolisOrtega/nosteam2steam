@@ -105,8 +105,9 @@ def load_metadata_from_7z(file_path_7z: Union[Path, str]) -> Optional[Dict[str, 
                 root = tree.getroot()
 
                 game_name = root.findtext(".//GameData/Name")
+                # An empty <Path /> is valid in GBM: the save lives in the executable's folder.
                 original_path = root.findtext(".//GameData/Path")
-                if not game_name or not original_path:
+                if not game_name or original_path is None:
                     logger.info("Error: Metadata file does not contain required information.")
                     return None
 

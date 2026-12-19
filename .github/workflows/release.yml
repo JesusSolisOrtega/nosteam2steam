@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Oldest supported runner: the binary links against this glibc, so building on an
+    # older base keeps it runnable on SteamOS and LTS distributions.
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Check out repository
@@ -43,9 +45,10 @@ jobs:
             --onefile \
             --name "noSteam2Steam.bin" \
             --collect-all "nosteam2steam" \
-            --add-data "assets:assets" \
+            --add-data "$PWD/assets:assets" \
+            --specpath build \
             --clean \
-            noSteam2Steam.py
+            nosteam2steam_launcher.py
 
       - name: Compute SHA-256 Checksum
         run: |

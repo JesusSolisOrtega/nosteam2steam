@@ -1,18 +1,16 @@
 """Ludusavi and Game Backup Monitor manifest download and indexing subsystem."""
 
-import os
-import io
-import time
-import json
-import pickle
-import logging
-import requests
-import yaml
-from yaml import CSafeLoader as SafeLoader
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, Optional, List
+import json
+import logging
+import os
+import pickle
+import time
+from typing import Any, Dict, List, Optional
 
-from nosteam2steam.config import XML_FILE, YAML_FILE, XML_URL, YAML_URL, INDEX_DIR
+import requests
+
+from nosteam2steam.config import INDEX_DIR, XML_FILE, XML_URL, YAML_FILE, YAML_URL
 from nosteam2steam.identification.manifest_db import (
     GenericLazyMapping,
     InstallDirMapping,
@@ -98,19 +96,6 @@ def download_file(url: str, destination: str, force: bool = False) -> bool:
         return False
 
 
-def load_yaml_file(file_path: str) -> Optional[Dict]:
-    try:
-        with open(file_path, "rb") as f:
-            data = f.read()
-            try:
-                return yaml.load(io.BytesIO(data), Loader=SafeLoader)
-            except Exception:
-                return yaml.safe_load(data.decode("utf-8"))
-    except Exception as e:
-        logger.error(f"Error loading YAML: {str(e)[:200]}")
-        return None
-
-
 def load_index_from_file(file_path: str) -> Optional[Dict]:
     if not os.path.exists(file_path):
         return None
@@ -122,7 +107,13 @@ def load_index_from_file(file_path: str) -> Optional[Dict]:
         return None
 
 
-def create_or_update_indexes() -> Dict[str, Any]:
+def create_or_update_indexes(load_repository: bool = True) -> Dict[str, Any]:
+    """Downloads changed manifests and rebuilds the SQLite index when needed.
+
+    ``load_repository=False`` only refreshes the files on disk; it is used by
+    :class:`ManifestRepository` itself, which must not construct a new repository
+    while loading (that recursed forever when the manifests could not be downloaded).
+    """
     index_dir = INDEX_DIR
     os.makedirs(index_dir, exist_ok=True)
     sqlite_path = os.path.join(index_dir, "manifest.sqlite3")
@@ -141,6 +132,8 @@ def create_or_update_indexes() -> Dict[str, Any]:
             logger.error(f"Error compiling SQLite manifest database: {e}")
 
     logger.info("Manifest indexes verified and ready.")
+    if not load_repository:
+        return {}
     repo = get_manifest_repository(index_dir=index_dir, force_reload=True)
     return {
         "xml": repo.xml_index,
@@ -290,7 +283,7 @@ class ManifestRepository:
 
         if first_attempt:
             logger.info("Generating manifest indexes...")
-            create_or_update_indexes()
+            create_or_update_indexes(load_repository=False)
             return self._load(first_attempt=False)
 
         logger.error("Could not load manifest indexes.")

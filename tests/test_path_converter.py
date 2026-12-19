@@ -1,12 +1,12 @@
 """Unit tests for path conversion from Windows/PCGW to Linux/Proton."""
 
-import tests.conftest  # noqa: F401
 import unittest
 
 from nosteam2steam.backup.path_converter import (
     PathConverter,
     transform_path_from_windows_to_proton,
 )
+import tests.conftest  # noqa: F401
 
 
 class TestPathConverter(unittest.TestCase):
@@ -46,16 +46,16 @@ class TestPathConverter(unittest.TestCase):
         self.assertEqual(str(result), "/Games/Portal/save")
 
     def test_transform_path_root_expansion(self):
-        from nosteam2steam.config import ROOT_PATH
+        from nosteam2steam.steam.environment import STEAM_ROOT
         game_data = {"app_id_short": "550"}
         result = transform_path_from_windows_to_proton("<root>/userdata/12345/remote", game_data)
 
-        self.assertTrue(str(result).startswith(str(ROOT_PATH)))
+        self.assertTrue(str(result).startswith(str(STEAM_ROOT)))
         self.assertNotIn("compatdata", str(result))
 
     def test_search_paths_case_insensitive(self):
-        import tempfile
         from pathlib import Path
+        import tempfile
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             # Create a path with different casing on disk: lowercase "my games" and "game"
@@ -73,10 +73,75 @@ class TestPathConverter(unittest.TestCase):
             }
 
             from unittest.mock import patch
-            with patch("nosteam2steam.backup.path_converter.STEAMDECK_PATH", Path(tmp_dir)):
+            with patch("nosteam2steam.backup.path_converter.STEAM_COMPATDATA_DIR", Path(tmp_dir)):
                 results = PathConverter.search_paths("<winDocuments>/My Games/IndieGame/slot1.sav", game_data)
                 self.assertEqual(len(results), 1)
                 self.assertEqual(results[0]["path"].resolve(), save_file.resolve())
+
+
+class TestGbmPathResolution(unittest.TestCase):
+    GAME = {"app_id_short": "3000000001", "exe_path": "/games/Foo/bin/foo.exe", "install_dir": "Foo"}
+
+    def resolve(self, path, game=None):
+        from pathlib import Path
+
+        return Path(transform_path_from_windows_to_proton(path, self.GAME if game is None else game))
+
+    def test_relative_paths_are_relative_to_the_executable_folder_as_in_gbm(self):
+        from pathlib import Path
+
+        self.assertEqual(self.resolve("save"), Path("/games/Foo/bin/save"))
+        self.assertEqual(self.resolve("..\\save"), Path("/games/Foo/save"))
+        self.assertEqual(self.resolve("Saves\\Slot 1"), Path("/games/Foo/bin/Saves/Slot 1"))
+        self.assertEqual(self.resolve(""), Path("/games/Foo/bin"))
+
+    def test_variables_and_drive_letters_resolve_inside_the_prefix(self):
+        appdata = self.resolve("%APPDATA%\\Foo")
+        self.assertEqual(appdata.parts[-5:], ("users", "steamuser", "AppData", "Roaming", "Foo"))
+        self.assertEqual(self.resolve("C:\\Games\\Foo").parts[-3:], ("drive_c", "Games", "Foo"))
+
+    def test_unresolvable_paths_raise_instead_of_pointing_at_the_working_directory(self):
+        for path, game in [
+            ("save", {}),
+            ("", {}),
+            ("%APPDATA%\\Foo", {}),
+            ("<base>/save", {"app_id_short": "1"}),
+        ]:
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.resolve(path, game)
+
+    def test_gbm_relative_detection(self):
+        from nosteam2steam.backup.path_converter import is_gbm_relative_path
+
+        for path in ("", "save", "..\\save", "data/save"):
+            self.assertTrue(is_gbm_relative_path(path), path)
+        for path in ("%APPDATA%\\X", "<base>/x", "C:\\X", "/home/x", "~/x", "HKEY_CURRENT_USER\\X", "$XDG_DATA_HOME/x"):
+            self.assertFalse(is_gbm_relative_path(path), path)
+
+
+class TestGbmEmptyPathMetadata(unittest.TestCase):
+    def test_empty_path_is_valid_metadata(self):
+        from pathlib import Path
+        import tempfile
+
+        import py7zr
+
+        from nosteam2steam.backup.metadata import load_metadata_from_7z
+
+        xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?><GBM_Backup AppVer="146"><BackupData /><GameData>'
+            b"<ID>x</ID><Name>Foo</Name><Path /><FolderSave>false</FolderSave><FileType>*.sav</FileType>"
+            b"</GameData></GBM_Backup>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "Foo.7z"
+            with py7zr.SevenZipFile(archive, "w") as z:
+                z.writestr(xml, "_gbm_backup_metadata.xml")
+            metadata = load_metadata_from_7z(archive)
+        self.assertIsNotNone(metadata)
+        assert metadata is not None
+        self.assertEqual(metadata["original_path"], "")
+        self.assertEqual(metadata["FileType"], "*.sav")
 
 
 if __name__ == "__main__":

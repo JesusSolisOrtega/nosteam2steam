@@ -1,13 +1,18 @@
 """Save recovery across historical identifiers and exhaustive prefix searches."""
 
+from __future__ import annotations
+
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from nosteam2steam.backup.creator import verify_and_create_missing_backup
+from nosteam2steam.backup.creator import ExistingBackupError, verify_and_create_missing_backup
 from nosteam2steam.backup.inventory import generate_games_inventory, load_games_backup_inventory, load_games_mapping
-from nosteam2steam.config import DEFAULT_BACKUPS_PATH, ID_MAP_PATH, INVENTORY_FILE
-from nosteam2steam.utils import with_progress
+from nosteam2steam.config import get_backups_directory
+from nosteam2steam.ui import with_progress
+
+if TYPE_CHECKING:
+    from nosteam2steam.user_state import UserStateDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +79,7 @@ def restore_game_saves(
     game_name: str,
     games_mapping: Dict[str, Any],
     inventory: Dict[str, Any],
-    backups_path: Path = DEFAULT_BACKUPS_PATH,
+    backups_path: Optional[Path] = None,
     alternative_appids: Optional[List[str]] = None,
 ) -> bool:
     """Attempts save restoration for a single title with explicit candidate AppIDs or fallback."""
@@ -82,9 +87,13 @@ def restore_game_saves(
         current_appid = games_mapping.get(game_name, {}).get("app_id_short", "") if isinstance(games_mapping, dict) else ""
         alternative_appids = _get_alternative_appids(current_appid, games_mapping)
 
-    return verify_and_create_missing_backup(
-        game_name, games_mapping, inventory, alternative_appids=alternative_appids
-    )
+    try:
+        return verify_and_create_missing_backup(
+            game_name, games_mapping, inventory, alternative_appids=alternative_appids
+        )
+    except ExistingBackupError as e:
+        logger.warning(f"Not recovering {game_name} from an old prefix: {e}")
+        return False
 
 
 def _restore_via_historical(
@@ -145,20 +154,19 @@ def _restore_via_exhaustive(
 
 @with_progress("Processing", "Backing up lost saves...")
 def restore_lost_saves(
-    db_or_path: Optional[Any] = None,
-    backups_path: Path = DEFAULT_BACKUPS_PATH,
+    db: Optional[UserStateDatabase] = None,
+    backups_path: Optional[Path] = None,
     search_mode: str = "auto",
-    **kwargs: Any,
 ) -> None:
-    """Restores lost saves using targeted historical lookup, exhaustive scan, or auto fallback."""
-    db_target = db_or_path or kwargs.get("id_map_path") or ID_MAP_PATH
-    inv_target = db_or_path or kwargs.get("inventory_path") or INVENTORY_FILE
+    """Backs up saves left in old Proton prefixes (targeted historical lookup, exhaustive scan, or both)."""
+    db_target = db
+    backups_path = Path(backups_path) if backups_path else Path(get_backups_directory())
 
     games_mapping = load_games_mapping(db_target)
     if not games_mapping:
         return
 
-    inventory = load_games_backup_inventory(inv_target)
+    inventory = load_games_backup_inventory(db_target)
     if inventory is None:
         return
 
@@ -182,4 +190,4 @@ def restore_lost_saves(
         update_inventory = update_inventory or exh_success
 
     if update_inventory:
-        generate_games_inventory(db_or_path=db_target)
+        generate_games_inventory(backups_path=backups_path, db=db_target)

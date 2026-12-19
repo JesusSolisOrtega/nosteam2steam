@@ -1,10 +1,11 @@
-import re
-from pathlib import Path
 import logging
+import os
+from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional, Tuple
-from nosteam2steam.steam.environment import get_current_user
-from nosteam2steam.config import ROOT_PATH, STEAMDECK_PATH
+
 from nosteam2steam.identification.paths import path_exists_case_insensitive
+from nosteam2steam.steam.environment import STEAM_COMPATDATA_DIR, STEAM_ROOT, get_all_compatdata_dirs, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -76,23 +77,13 @@ class PathConverter:
             return None
 
         # 1. Check primary compatdata path
-        primary = STEAMDECK_PATH / str(game_id) / "pfx" / "drive_c"
+        primary = STEAM_COMPATDATA_DIR / str(game_id) / "pfx" / "drive_c"
         if primary.exists():
             return primary
 
         # 2. Check alternate Steam library folders and package systems (Flatpak / Snap / secondary storage)
         try:
-            from nosteam2steam.steam.environment import get_all_compatdata_dirs as env_get_dirs
-            import nosteam2steam.config as cfg
-
-            cfg_get_dirs = getattr(cfg, "get_all_compatdata_dirs", None)
-            active_get_dirs: Any = (
-                cfg_get_dirs
-                if getattr(cfg_get_dirs, "mock_calls", None) is not None and callable(cfg_get_dirs)
-                else env_get_dirs
-            )
-
-            for compat_dir in active_get_dirs():
+            for compat_dir in get_all_compatdata_dirs():
                 candidate = compat_dir / str(game_id) / "pfx" / "drive_c"
                 if candidate.exists():
                     return candidate
@@ -150,8 +141,8 @@ class PathConverter:
             "<base>": (str(base_path) if base_path else "", "<base>"),
             "<game>": (install_dir if install_dir else Path(exe_path).stem if exe_path else "", "<game>"),
             "<root>": (
-                str(ROOT_PATH) if system_obj == "windows" else "",
-                str(ROOT_PATH) if system_obj == "windows" else "<root>",
+                str(STEAM_ROOT) if system_obj == "windows" else "",
+                str(STEAM_ROOT) if system_obj == "windows" else "<root>",
             ),
             "<home>": (
                 str("users/steamuser") if system_obj == "windows" else str(Path.home()),
@@ -236,11 +227,6 @@ class PathConverter:
             if original_path.startswith("<base>"):
                 break
         return results
-
-    @staticmethod
-    def _extract_game_name(path):
-        match = re.search(r"/([^/]+)(/|$)", path)
-        return match.group(1) if match else "<game>"
 
     @staticmethod
     def _resolve_symlink_safe(path: Path) -> Optional[Path]:
@@ -392,7 +378,7 @@ def _build_windows_placeholders(path: str, game_data: Dict[str, Any]) -> Dict[st
 
     return {
         "<base>": str(base_path) if base_path else "",
-        "<root>": str(ROOT_PATH),
+        "<root>": str(STEAM_ROOT),
         "<game>": install_dir if install_dir else Path(exe_path).stem if exe_path else "",
         "<storeGameId>": str(game_id) if game_id else "",
         "<storeUserId>": store_user_id if store_user_id else "*",
@@ -405,11 +391,50 @@ def _build_windows_placeholders(path: str, game_data: Dict[str, Any]) -> Dict[st
 def _expand_placeholders_to_windows(path: str, game_data: Dict[str, Any]) -> str:
     placeholders = _build_windows_placeholders(path, game_data)
     for ph, value in placeholders.items():
+        if ph in path and not value:
+            # "<base>/save" with an unknown base would silently become "/save".
+            raise ValueError(f"Cannot resolve {ph} in save path {path!r}")
         path = path.replace(ph, value)
     return path
 
 
-def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_path=STEAMDECK_PATH):
+_GBM_VARIABLE = re.compile(r"%[^%/\\]+%")
+_DRIVE_LETTER = re.compile(r"^[A-Za-z]:")
+
+
+def is_gbm_relative_path(path: str) -> bool:
+    """True for GBM save paths relative to the game's executable folder (``save``, ``..\\save``, ``""``).
+
+    Paths with GBM or Ludusavi variables, drive letters, registry keys or Linux roots
+    are not relative.
+    """
+    text = (path or "").strip()
+    if not text:
+        return True
+    if "<" in text or "$" in text or _GBM_VARIABLE.search(text) or _DRIVE_LETTER.match(text):
+        return False
+    if text.upper().startswith("HKEY") or text.startswith(("/", "\\", "~")):
+        return False
+    return True
+
+
+def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_path=STEAM_COMPATDATA_DIR):
+    """Resolves a GBM/Ludusavi save path to an absolute path on this device.
+
+    GBM relative paths are relative to the folder of the game's executable, as in GBM.
+    Raises ``ValueError`` when the path cannot be made absolute (for example a relative
+    path without a known executable or prefix): a relative result would point into the
+    current working directory.
+    """
+    windows_path = windows_path or ""
+    if is_gbm_relative_path(windows_path):
+        exe_path = game_data.get("exe_path")
+        if not exe_path:
+            raise ValueError(f"Cannot resolve relative save path {windows_path!r} without the game's executable")
+        relative = windows_path.strip().replace("\\", "/").strip("/")
+        exe_dir = Path(exe_path).parent
+        return Path(os.path.normpath(exe_dir / relative)) if relative else exe_dir
+
     expanded_path = _expand_placeholders_to_windows(windows_path, game_data)
 
     if "steam_app_id" in game_data:
@@ -436,6 +461,8 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
     for ph, (physical, _) in PathConverter.CONVERSION_MAP.items():
         expanded_path = expanded_path.replace(ph, physical)
 
+    # GBM absolute paths on the system drive (drive letter C) live under drive_c.
+    expanded_path = re.sub(r"^[Cc]:[\\/]*", "", expanded_path)
     relative_path = Path(expanded_path.replace("\\", "/"))
 
     needs_proton = not (
@@ -444,7 +471,7 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
 
     if needs_proton and game_data.get("app_id_short"):
         game_id = str(game_data["app_id_short"])
-        if steamdeck_path == STEAMDECK_PATH:
+        if steamdeck_path == STEAM_COMPATDATA_DIR:
             proton_base = PathConverter.get_proton_path(game_id)
             final_path = (proton_base / relative_path) if proton_base else (steamdeck_path / game_id / "pfx" / "drive_c" / relative_path)
         else:
@@ -452,4 +479,6 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
     else:
         final_path = relative_path
 
+    if not final_path.is_absolute():
+        raise ValueError(f"Cannot resolve save path {windows_path!r} to an absolute location")
     return final_path

@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Backups restored stale data:** updates appended a second copy of every file to the `.7z`, and restores extracted the first (oldest) one. Archives are now rebuilt from scratch on every update; old archives with duplicates are read keeping the newest copy.
+- **A damaged backup could wipe the local save:** restores now decompress and CRC-check the archive in a staging directory before touching anything, and snapshot the local save first (*Save Manager → Rollback*).
+- **A failed backup update could delete the existing archive:** archives are written to a temporary file, verified and atomically swapped; on any error the previous archive is left untouched.
+- **Subfolders of GBM folder saves were flattened** and `ExcludeList` / `FileType` were ignored on update and restore. Save sets now follow GBM semantics.
+- **Single-file saves only restored one file** of multi-file archives.
+- **`--sync-saves` opened the interactive menu** instead of synchronizing.
+- **Conflicts were resolved silently or asked on every run:** synchronization is now a three-way comparison (local, backup, last sync record) using content hashes; only real conflicts are asked, headless runs skip and report them, and closing the dialog never picks a side (KDialog's "No" used to mean "use local").
+- **Shortcuts added by the user or other tools were deleted** when their executable was missing (e.g. an unplugged SD card). Only stale shortcuts created by NoSteam2Steam are pruned, and never on an unavailable volume.
+- **Proton was not applied to new shortcuts:** `config.vdf` received folder names (`Proton 9.0 (Beta)`) instead of Steam's internal names (`proton_9`, `proton_experimental`, GE names from `compatibilitytool.vdf`).
+- **Games with the same folder name in two sync folders overwrote each other.**
+- **Data cleared by the user came back:** legacy JSON files were re-imported whenever a table was empty; the import now runs once per database.
+- **Offline start-up recursed forever** when the manifests could not be downloaded.
+- **GBM relative save paths were looked up in the wrong place:** paths such as `save` or `..\save` (about a third of the official GBM list) were resolved under the prefix's `drive_c` instead of the game's executable folder, as GBM does; an empty GBM path (save next to the executable) was rejected.
+- **A save path that could not be resolved became relative to the working directory** (or `<base>/save` became `/save`); such paths are now refused and reported.
+- Archive members or snapshot entries with `..` are refused instead of being resolved outside the save folder, and a partial snapshot that cannot hold every file it should protect aborts the restore.
+- Dialog texts containing `<`, `>` or `&` (game names, paths) broke Zenity markup; KDialog checklists split labels with spaces.
+- The `noSteam2Steam` data folder was not ignored by the game scanner (case mismatch).
+- A race in parallel archive extraction could mix up files from archives with several 7z blocks.
+
+### Changed
+- Keeps the previous version of each backup (`.bak`) and writes temporary files outside the synced backups folder; the rollback menu also lists local-save snapshots.
+- Backups are compressed with plain LZMA2 (preset 3) instead of py7zr's default x86 filter + preset 7: about five times faster (a 1.2 GB save went from six minutes to about one) for archives roughly 10–15% larger. The GBM manifest is stored first, so reading it no longer decompresses the whole archive.
+- Hashing a backup no longer extracts it to disk: members are hashed while they are decompressed (and CRC-checked). The content hash is now built from per-file digests.
+- Restores write only the files that differ, and pre-restore snapshots of folder saves keep only the files being overwritten or deleted (plus the list of files the restore adds, which a rollback removes). Pulling one changed file of a 1.2 GB save went from almost two minutes and a 110 MB snapshot to about 35 seconds and a 1 KB snapshot.
+- Artwork downloads reuse HTTP connections and remember missing images for a week; the "updated artwork" count only counts games that received new files.
+- Importing the package has no side effects: directories, logging and the one-shot legacy migration are set up by the application entry point. Logging goes to a single rotating log file.
+- `config` no longer imports or re-exports the `steam` package: Steam paths, Proton and SteamID helpers live in `steam.environment`, `steam.compat` and `steam.ids` (`config.STEAMDECK_PATH` is now `steam.environment.STEAM_COMPATDATA_DIR`, `config.ROOT_PATH` is `STEAM_ROOT`).
+- Headless dialog backend (`NOSTEAM2STEAM_DIALOG=none`, implied by `--quiet` with CLI flags): no dialog is ever spawned.
+- Faster directory scanning (no extra `lstat` per directory; symlinked directories are skipped).
+- `requirements`: `py7zr>=1.0.0`; `lxml` removed (unused).
+- Entry script renamed to `nosteam2steam_launcher.py`; the standalone binary bundles `assets/`.
+
+### Removed
+- Windows/macOS-only paths (GOG Galaxy, `%APPDATA%`) and duplicate Valencian/Urdu catalogs (`val`, `pak` remain accepted as aliases).
+- Dead code: unused helpers in `config`, `scanner`, `matcher`, `path_converter`, `manifests`, `environment`, `shortcuts` and `folders`.
+
+### Development
+- Tests run against an isolated `HOME`, without network access or real dialogs (≈4 s instead of ≈33 s), and cover the archive round trip, damaged archives, legacy records, the sync decision table, shortcut pruning, Proton names and catalog completeness.
+- CI workflow on every push and pull request (Python 3.10–3.12: ruff, mypy, pyright, pytest); releases build on Ubuntu 22.04 for wider glibc compatibility.
+- Ruff now also enforces `flake8-bugbear` and import sorting.
+
+---
+
 ## [2.0.1] - 2026-11-02
 
 ### Changed

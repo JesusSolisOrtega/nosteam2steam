@@ -232,5 +232,14 @@
   "Storage Management": "存储管理",
   "Select a storage maintenance task:": "选择存储维护任务：",
   "Settings and System Tools": "设置与系统工具",
-  "Select a configuration or maintenance option:": "选择配置或维护选项："
+  "Select a configuration or maintenance option:": "选择配置或维护选项：",
+  "Backup": "备份",
+  "Conflicts left for later: {names}": "待处理的冲突：{names}",
+  "Errors (see log): {names}": "错误（请查看日志）：{names}",
+  "Local save": "本地存档",
+  "New backups created: {count}": "新建备份：{count}",
+  "Rollback failed. See the log for details.": "回滚失败。详情请查看日志。",
+  "Skip this game for now (decide later)": "暂时跳过此游戏（稍后决定）",
+  "Synchronized/verified saves: {count}": "已同步/已验证的存档：{count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing 冲突副本（已忽略；请保留正确的版本并删除其余副本）：{names}"
 }

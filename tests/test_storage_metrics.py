@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 from nosteam2steam.app import _run_storage_cli_commands
 from nosteam2steam.storage.metrics import (
     BackupGameMetric,
-    StorageAuditReport,
     StorageAuditor,
+    StorageAuditReport,
     collect_backup_metrics,
 )
 from nosteam2steam.storage.orphan_inspector import PrefixInfo
@@ -151,6 +151,7 @@ def test_cli_inspect_orphans_flag(capsys):
 
 def test_verify_archive_integrity(tmp_path: Path):
     import py7zr
+
     from nosteam2steam.storage.metrics import verify_archive_integrity
 
     # Valid archive
@@ -173,6 +174,7 @@ def test_verify_archive_integrity(tmp_path: Path):
 
 def test_collect_bak_candidates_and_purge(tmp_path: Path):
     import py7zr
+
     from nosteam2steam.storage.metrics import (
         collect_bak_candidates,
         purge_verified_baks,
@@ -321,7 +323,7 @@ def test_interactive_storage_audit_flow():
 
 
 def test_interactive_purge_baks_flow(tmp_path: Path):
-    from nosteam2steam.storage.metrics import interactive_purge_baks, BakCandidateInfo
+    from nosteam2steam.storage.metrics import BakCandidateInfo, interactive_purge_baks
 
     candidate = BakCandidateInfo(
         game_name="GameA",

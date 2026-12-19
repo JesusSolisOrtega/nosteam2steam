@@ -5,14 +5,14 @@ import time
 from typing import Any, Dict, Optional, Set
 
 from nosteam2steam.identification.lutris import LutrisDataEnhancer
-from nosteam2steam.user_state import UserStateDatabase, resolve_user_state_db
+from nosteam2steam.user_state import UserStateDatabase, user_db
 
 logger = logging.getLogger(__name__)
 
 
 class GameDataManager:
-    def __init__(self, db_or_path: Optional[Any] = None):
-        self.db: UserStateDatabase = resolve_user_state_db(db_or_path, legacy_json_type="games")
+    def __init__(self, db: Optional[UserStateDatabase] = None):
+        self.db: UserStateDatabase = user_db(db)
         self.data: Dict[str, Dict[str, Any]] = self._load_existing_data()
         self.lock = threading.Lock()
 
@@ -107,10 +107,10 @@ class GameDataManager:
 
 
 def load_user_selected_games(
-    db_or_path: Optional[Any] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Convenience helper to retrieve confirmed games from user state."""
-    return GameDataManager(db_or_path).get_user_selected_games()
+    return GameDataManager(db).get_user_selected_games()
 
 
 def get_excluded_folders(sync_folder: str, user_selected_games: Dict[str, Dict[str, Any]]) -> Set[str]:
@@ -119,9 +119,9 @@ def get_excluded_folders(sync_folder: str, user_selected_games: Dict[str, Dict[s
 
 
 def main():
-    from nosteam2steam.identification.identifier import run_identification
     from nosteam2steam import ui
     from nosteam2steam.i18n import _
+    from nosteam2steam.identification.identifier import run_identification
 
     with ui.progress_dialog("NoSteam2Steam", _("Searching for games on the system...")) as progress:
         start_time = time.time()

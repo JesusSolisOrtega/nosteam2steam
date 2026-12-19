@@ -232,5 +232,14 @@
   "Storage Management": "اسٹوریج مینجمنٹ",
   "Select a storage maintenance task:": "اسٹوریج کی دیکھ بھال کا کام منتخب کریں:",
   "Settings and System Tools": "سیٹنگز اور سسٹم ٹولز",
-  "Select a configuration or maintenance option:": "کنفیگریشن یا دیکھ بھال کا آپشن منتخب کریں:"
+  "Select a configuration or maintenance option:": "کنفیگریشن یا دیکھ بھال کا آپشن منتخب کریں:",
+  "Backup": "بیک اپ",
+  "Conflicts left for later: {names}": "بعد کے لیے چھوڑے گئے تنازعات: {names}",
+  "Errors (see log): {names}": "خرابیاں (لاگ دیکھیں): {names}",
+  "Local save": "مقامی سیو",
+  "New backups created: {count}": "نئے بیک اپ بنائے گئے: {count}",
+  "Rollback failed. See the log for details.": "رول بیک ناکام رہا۔ تفصیلات کے لیے لاگ دیکھیں۔",
+  "Skip this game for now (decide later)": "فی الحال یہ گیم چھوڑ دیں (بعد میں فیصلہ کریں)",
+  "Synchronized/verified saves: {count}": "ہم آہنگ/تصدیق شدہ سیوز: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing تنازعہ کاپیاں (نظر انداز کی گئیں؛ درست ورژن رکھیں اور باقی حذف کریں): {names}"
 }

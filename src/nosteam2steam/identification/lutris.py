@@ -1,7 +1,7 @@
 """Lutris API integration and metadata enhancement subsystem."""
 
-import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import logging
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 

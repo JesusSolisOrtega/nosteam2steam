@@ -1,7 +1,8 @@
 """Unit tests for atomic game identification components."""
 
-import tempfile
+import os
 from pathlib import Path
+import tempfile
 import unittest
 
 from nosteam2steam.identification.candidates import CandidateResolver
@@ -141,6 +142,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_lutris_data_enhancer_enrichment(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.lutris import LutrisDataEnhancer
 
         mock_associate_data = {
@@ -243,6 +245,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_download_file_ttl_freshness(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.manifests import download_file
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -257,6 +260,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_manifest_views_pickle_caching(self):
         import json
+
         from nosteam2steam.identification.manifests import ManifestRepository
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -291,6 +295,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_sqlite_manifest_compilation_and_queries(self):
         import yaml
+
         from nosteam2steam.identification.manifest_db import build_manifest_database
         from nosteam2steam.identification.manifests import ManifestRepository
 
@@ -405,8 +410,9 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertEqual(repo.get("yaml_by_steam_id")["588650"]["game_name"], "Dead Cells")
 
     def test_add_files_to_user_selected_enrichment(self):
-        from nosteam2steam.identification.identifier import add_files_to_user_selected
         from unittest.mock import MagicMock
+
+        from nosteam2steam.identification.identifier import add_files_to_user_selected
 
         mock_repo = MagicMock()
         mock_repo.get_by_name.return_value = {
@@ -438,8 +444,9 @@ class TestIdentificationComponents(unittest.TestCase):
         from nosteam2steam.identification.data_manager import GameDataManager
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            temp_json = str(Path(tmp_dir) / "games.json")
-            mgr = GameDataManager(temp_json)
+            from nosteam2steam.user_state import UserStateDatabase
+
+            mgr = GameDataManager(UserStateDatabase(str(Path(tmp_dir) / "state.sqlite3"), auto_migrate=False))
             existing = {
                 "name": "Game A",
                 "exe_path": "/games/a.exe",
@@ -520,6 +527,7 @@ class TestIdentificationComponents(unittest.TestCase):
 
     def test_lutris_early_exit_by_slug(self):
         from unittest.mock import patch
+
         from nosteam2steam.identification.lutris import LutrisDataEnhancer
 
         mock_data = {
@@ -542,6 +550,50 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertIn("DeadCells", results)
             mock_slug.assert_called_once_with("dead-cells", session=enhancer.session)
             mock_search.assert_not_called()
+
+
+
+class TestRobustnessRegressions(unittest.TestCase):
+    def test_same_folder_name_in_two_sync_folders_keeps_both_games(self):
+        from nosteam2steam.identification.identifier import merge_matches
+
+        all_matches = {}
+        merge_matches(all_matches, {"Game": {"exe_path": "/a/Game/game.exe"}}, "/a")
+        merge_matches(all_matches, {"Game": {"exe_path": "/b/Game/game.exe"}}, "/b")
+        merge_matches(all_matches, {"Game": {"exe_path": "/a/Game/game.exe"}}, "/a")
+        self.assertEqual(
+            {k: v["exe_path"] for k, v in all_matches.items()},
+            {"Game": "/a/Game/game.exe", "Game (/b)": "/b/Game/game.exe"},
+        )
+
+    def test_ignored_dirs_are_lowercase(self):
+        from nosteam2steam.config import IGNORED_DIRS
+
+        self.assertIn("nosteam2steam", IGNORED_DIRS)
+        self.assertTrue(all(d == d.lower() for d in IGNORED_DIRS))
+
+    def test_manifest_repository_does_not_recurse_when_offline(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification.manifests import ManifestRepository
+
+        with tempfile.TemporaryDirectory() as tmp_dir, patch(
+            "nosteam2steam.identification.manifests.download_file", return_value=False
+        ) as mock_download, patch("nosteam2steam.identification.manifests.INDEX_DIR", tmp_dir):
+            repo = ManifestRepository(index_dir=tmp_dir)
+            repo.close()
+        self.assertLessEqual(mock_download.call_count, 2)
+
+    def test_scanner_skips_symlinked_directories(self):
+        from nosteam2steam.identification.scanner import explore_directory_tree
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "Game").mkdir()
+            (root / "Game" / "game.exe").touch()
+            os.symlink(root, root / "Game" / "loop")
+            paths = {Path(i["path"]).relative_to(root).as_posix() for i in explore_directory_tree(str(root))}
+        self.assertEqual(paths, {"Game", "Game/game.exe"})
 
 
 if __name__ == "__main__":

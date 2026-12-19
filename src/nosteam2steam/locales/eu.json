@@ -232,5 +232,14 @@
   "Storage Management": "Biltegiratzearen kudeaketa",
   "Select a storage maintenance task:": "Hautatu biltegiratze mantentze-lan bat:",
   "Settings and System Tools": "Ezarpenak eta sistemaren tresnak",
-  "Select a configuration or maintenance option:": "Hautatu konfigurazio edo mantentze aukera bat:"
+  "Select a configuration or maintenance option:": "Hautatu konfigurazio edo mantentze aukera bat:",
+  "Backup": "Babeskopia",
+  "Conflicts left for later: {names}": "Zain dauden gatazkak: {names}",
+  "Errors (see log): {names}": "Erroreak (ikusi erregistroa): {names}",
+  "Local save": "Partida lokala",
+  "New backups created: {count}": "Sortutako babeskopia berriak: {count}",
+  "Rollback failed. See the log for details.": "Ezin izan da leheneratu. Ikusi erregistroa xehetasunetarako.",
+  "Skip this game for now (decide later)": "Saltatu joko hau oraingoz (erabaki geroago)",
+  "Synchronized/verified saves: {count}": "Sinkronizatutako/egiaztatutako partidak: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing-en gatazka-kopiak (baztertuak; gorde bertsio zuzena eta ezabatu gainerakoak): {names}"
 }

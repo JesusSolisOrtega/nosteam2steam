@@ -123,11 +123,12 @@ flowchart TD
 
     subgraph Backup ["3. Save Synchronization"]
         N["GBM / Ludusavi Save Paths"] --> O["PathConverter (Proton ext4 Normalization)"]
-        O --> P["SHA-256 State Evaluator"]
-        P --> Q{"Conflict Analysis"}
-        Q -->|In Sync| R["No-op"]
-        Q -->|Backup Newer| S["Restore Archive"]
-        Q -->|Local Newer| T["Atomic .7z Writer & .bak Rotation"]
+        O --> P["Content hashes + sync record"]
+        P --> Q{"plan_sync (three-way)"}
+        Q -->|Unchanged| R["No-op"]
+        Q -->|Backup changed| S["Staged restore + local snapshot"]
+        Q -->|Local changed| T["Staged .7z write + version rotation"]
+        Q -->|Both changed| U["Ask (GUI) / skip and report (headless)"]
     end
 ```
 
@@ -286,65 +287,76 @@ Path conversions map environment variables to filesystem targets:
 | `<xdgConfigHome>` | `$XDG_CONFIG_HOME` or `~/.config` (Linux native configs) |
 | `<xdgStateHome>` | `$XDG_STATE_HOME` or `~/.local/state` |
 
+GBM paths follow GBM's own rules: `%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%` and `C:` resolve inside the Proton prefix, and a path without a variable or drive (`save`, `..\save`, or empty) is relative to the folder of the game's executable, as GBM resolves it from the running process. A path that cannot be made absolute (a relative path or `<base>` without a known executable, a variable without a prefix) raises `ValueError` and the game is reported as failed: a relative result would point into the current working directory.
+
 #### Case-Insensitive Traversal on ext4
 Windows file systems (NTFS) are case-preserving and case-insensitive, whereas Linux native file systems (*ext4*) are case-sensitive. A game expecting `Documents/My Games/Save.dat` will fail to locate existing saves if a directory was generated as `documents/my games/save.dat`.
 
 The `PathConverter.search_paths` method executes case-insensitive path traversal using directory entry normalization, locating the correct path regardless of letter casing discrepancies across the virtual prefix.
 
-### 4.3 Pre-flight Storage Verification, Atomic Writing, and Snapshot Rollback
+### 4.3 Save Sets, Atomic Archive Writes, Versions and Snapshots
 
-To prevent archive corruption, filesystem exhaustion, or catastrophic data loss during compression:
+A save is described by a `SaveSpec` (`nosteam2steam.backup.saveset`), built from the GBM/Ludusavi metadata and the local path resolved by `PathConverter`:
+
+| Kind | GBM metadata | Archive layout |
+|---|---|---|
+| `folder` | `FolderSave=true` | Contents of the save folder at the archive root, subfolders preserved. `ExcludeList` patterns are skipped. |
+| `pattern` | `FolderSave=false` + `FileType` | Files matching `FileType` (case-insensitive, recursive) relative to the folder; `ExcludeList` applies. |
+| `file` | `FolderSave=false`, no `FileType` | The single file at the archive root. |
+| `registry` | `<winRegistry>` path | `_registry_backup.reg` (exported section of the prefix's `user.reg`/`system.reg`). |
+
+Every archive also contains `_gbm_backup_metadata.xml`. Archives written by 2.1+ carry `<NoSteam2SteamLayout>2</NoSteam2SteamLayout>` in `BackupData`, which tells the restore step that the archive is a complete mirror of the save set.
 
 ```
-[Pre-flight Verification]
-Calculate Source Bytes ───> Free Space Check (Required + 50 MB Margin) ───> Proceed / Raise OSError
+[Write]   local save set ──> .<name>.7z.tmp_<uuid> ──> decompress + CRC check + content hash
+          ──> copy <name>.7z → .bak ──> os.replace(tmp, <name>.7z) ──> fsync(dir)
 
-[Staging Phase]
-Source Save Data ───> Compress & Embed XML ───> Test Archive Blocks (testzip) ───> .[Archive].tmp.7z
-
-[Rotation Phase]
-Existing [Archive].7z ───> Atomic Rotate (os.replace) ───> [Archive].7z.bak
-
-[Commit Phase]
-.[Archive].tmp.7z ───> Atomic Replace (os.replace) ───> [Archive].7z
-
-[Rollback Phase (On Demand)]
-[Archive].7z.bak ───> Atomic Restore (rollback_backup) ───> [Archive].7z
+[Restore] <name>.7z ──> staging dir (CRC-checked) ──> snapshot of files to overwrite/delete ──> atomic copy of differing files
+          ──> remove local files absent from a layout-2 archive ──> merge registry section
 ```
 
-1. **Pre-flight Quota Guards:** Before executing 7-Zip compression routines in `nosteam2steam.backup.archive`, source directories and files are evaluated using `calculate_source_size`. The storage capacity of the destination mount point is verified via `shutil.disk_usage`. If free capacity fails to satisfy `required_bytes + 50 MB`, an `OSError` is raised immediately, avoiding partial archive creation.
-2. **Staging & Integrity Verification:** The `.7z` container is generated in a staging file `.[name].tmp.7z`. Prior to committing, `verify_archive_integrity` extracts archive blocks in memory (`py7zr.testzip()`). Corrupted archives fail fast without touching production data.
-3. **Snapshot Rotation:** The prior archive is rotated to `[name].7z.bak` via POSIX `os.replace`.
-4. **Atomic Commit:** The staged temporary archive replaces the target path atomically on the filesystem.
-5. **Snapshot Recovery Protocol (Rollback):** Should a sync operation overwrite valid save data or if archive regression occurs, `nosteam2steam.backup.restore.rollback_backup` restores `[name].7z` from `[name].7z.bak`. This recovery operation is exposed interactively in the Save Manager via `handle_rollback_dialog`.
+1. **Disk-space guard:** `build_archive` sums the save files and checks `required + 50 MB` free space on the destination before compressing.
+2. **Staged writes:** archives are never modified in place (no append mode). A new archive is written to a temporary file, decompressed again to verify every CRC and to compute its content hash, and only then replaces the target with `os.replace`. Any failure leaves the previous archive untouched.
+3. **Versions:** the previous archive is *copied* to `<name>.7z.bak`, so the primary archive exists at every moment. Only one version is kept (`BACKUP_VERSIONS_TO_KEEP`): the backups folder is usually shared through Syncthing, where each extra version means more transfers and more chances of conflict; local saves are also covered by pre-restore snapshots. Staged files are created in the application's `tmp` directory when it is on the same filesystem (`staging_file_for` / `install_file`), so no half-written file ever appears in the synced folder. `rollback_backup` restores any version and keeps the replaced archive as the newest `.bak`, so a rollback can be undone.
+4. **Safe restore:** `restore_archive` decompresses into a staging directory under the data directory first. A damaged archive aborts before the local save is touched. Only files whose content differs are written; identical files are left untouched. Before overwriting, a **snapshot** is stored in `~/.local/share/noSteam2Steam/snapshots/<game>/` (last 5 per game, within 2 GiB; the newest is always kept); if the snapshot cannot be written the restore is aborted. For folder saves the snapshot is partial: it holds only the files the restore overwrites or deletes and lists the files it creates, so rolling back undoes exactly that restore (single-file and registry saves are snapshotted whole).
+5. **Old archives:** archives updated in append mode by ≤ 2.0.1 may contain the same member several times; readers keep the newest copy. Their local files are never deleted on restore (no layout-2 marker).
+6. **Rollback menu:** *Save Manager → Rollback* lists archive versions and local-save snapshots.
 
-### 4.4 Audit Trail, Conflict Resolution, and Synchronization History
+### 4.4 Three-Way Synchronization and Conflicts
 
-Save synchronization state is tracked persistently in the `sync_audit_records` table of `user_state.sqlite3` (with optional debug export to `sync_record.json`). To enable auditability and informed user conflict resolution:
+`nosteam2steam.backup.sync.plan_sync` is a pure function of three facts:
+
+* the **content hash** of the local save set (BLAKE2b over the sorted relative paths, sizes and per-file BLAKE2b digests; registry exports are normalized to ignore timestamps),
+* the content hash of the save set stored in the archive (same algorithm, so both sides are comparable; members are hashed while they are decompressed, never extracted to disk),
+* the sync record written after the last successful synchronization.
+
+| Situation | Action |
+|---|---|
+| Local missing, backup present | Restore (`backup`) |
+| Backup empty/missing, local present | Upload (`local`) |
+| Hashes equal | Nothing |
+| Only the local side changed since the record | Upload |
+| Only the backup changed since the record | Restore |
+| Both changed, or no record | **Conflict** |
+
+Conflicts are never resolved silently. In the GUI a radiolist offers *backup*, *local* or *skip* (default); dismissing the dialog skips. Headless runs (`--sync`, `--sync-saves`, `--quiet`) skip conflicts and list them in the summary and the log.
+
+Records (`sync_audit_records`, one per game and archive):
 
 ```json
 {
-  "GameName": {
-    "last_sync": "2026-10-30T00:15:00.000000",
-    "updated_from": "local",
-    "hash_backup": "a8f3...b291",
-    "hash_local": "a8f3...b291",
-    "has_rollback": true,
-    "history": [
-      {
-        "timestamp": "2026-10-30T00:15:00.000000",
-        "action": "local",
-        "hash_backup": "a8f3...b291",
-        "hash_local": "a8f3...b291"
-      }
-    ]
-  }
+  "hash_format": 2,
+  "last_sync": "2026-12-13T21:00:00",
+  "updated_from": "local",
+  "content_hash_local": "…",
+  "content_hash_backup": "…",
+  "archive_stamp": [12345.0, 1765650000000000000.0],
+  "has_rollback": true,
+  "history": [{"timestamp": "…", "action": "local", "hash_backup": "…", "hash_local": "…"}]
 }
 ```
 
-1. **Sliding Audit Window:** Each game record maintains a rolling 10-event transaction history recording timestamps, transfer directions (`"local"` for local save $\rightarrow$ backup, or `"backup"` for backup $\rightarrow$ local), and computed SHA-256 hashes.
-2. **Direction-Aware Conflict Disambiguation:** When local and remote save states diverge, `nosteam2steam.backup.conflict.show_sync_conflict_dialog` presents timestamps, hash divergence, and explicitly indicates the direction of the previous transfer (*Local save $\rightarrow$ Backup repository* or *Backup repository $\rightarrow$ Local save*).
-3. **Dual Dialog Backend Integration:** Conflict prompts dynamically route through Zenity or KDialog (`--warningyesnocancel`), preserving three-state resolution (*Use Backup*, *Use Local*, or *Cancel*) across GNOME, KDE Plasma, and SteamOS Game Mode.
+`archive_stamp` (size, mtime) lets the next run reuse `content_hash_backup` without decompressing an unchanged archive. Records from ≤ 2.0.1 (`hash_backup`/`hash_local`, a different algorithm over the archive *file*) are still understood through `nosteam2steam.utils.compute_hash`; when neither side changed since such a record, the backup is rewritten from the local save to replace the old append-mode archive.
 
 ### 4.5 Inventory Metadata, Registry Preservation, and Incremental Caching
 
@@ -373,7 +385,7 @@ The cataloging engine (`nosteam2steam.backup.inventory`) indexes existing save a
 
 1. **Size and Registry Metrics:** Each archive entry records `size_bytes` and a boolean `has_registry` flag, displayed in backup selection dialogs (`[REGISTRY]` marker and formatted metric strings).
 2. **Windows Registry Preservation:** When save paths target `<winRegistry>`, `nosteam2steam.backup.registry` parses Proton `user.reg` and `system.reg` hives, serializes relevant subkeys into an isolated `_registry_backup.reg` text stream, and embeds it inside the `.7z` container. On restoration, keys are merged cleanly into the destination prefix.
-3. **Incremental Cache Optimization:** Scanning dozens of multi-megabyte archives would introduce significant CPU overhead if XML manifests were decompressed on every run. `generate_games_inventory` inspects archive filesystem modification times (`st_mtime`). If the timestamp matches the cached `modification_date`, metadata is ingested from disk cache in $O(1)$ time, skipping 7-Zip decompressor instantiation.
+3. **Incremental Cache Optimization:** Scanning dozens of multi-megabyte archives would introduce significant CPU overhead if XML manifests were decompressed on every run. `generate_games_inventory` inspects archive filesystem modification times (`st_mtime`). If the timestamp matches the cached `modification_date`, metadata is ingested from disk cache in $O(1)$ time, skipping 7-Zip decompressor instantiation. Whether the cached inventory can be used at all is decided by `backups_fingerprint()`: a stat-only digest of every archive's path, size and `st_mtime_ns`, stored in the `app_meta` table together with the inventory. Comparing fingerprints instead of timestamps also catches archives that arrive through Syncthing, which keeps their original (possibly older) modification time.
 
 ### 4.6 Historical Identifier Tracking and Dual-Mode Lost Save Recovery
 
@@ -458,20 +470,22 @@ Automates installation, state inspection, and maintenance of standard Freedeskto
 
 All automated tests in `tests/` operate under isolated headless conditions:
 - **Display Server Decoupling:** `DISPLAY` and `WAYLAND_DISPLAY` environment variables are unset during test initialization (`tests/__init__.py`), preventing processes from attempting graphical display connections.
-- **Subprocess Interception:** Invocations of `zenity` via `subprocess.run` or `subprocess.Popen` are intercepted by test hooks in `tests/conftest.py` and `tests/__init__.py`, returning synthetic responses in memory (`MagicMock`) without launching external operating system processes.
-- **Temporary Filesystem Sandboxing:** All file generation and archive manipulation tests execute within transient `tempfile.TemporaryDirectory` instances, ensuring that no host system or Steam client configuration files are altered during testing.
+- **Home Isolation:** `tests/__init__.py` points `HOME` and the XDG directories to a throw-away directory and removes `STEAM_*` overrides *before* the package is imported, so tests can never read or write the real `~/.local/share/noSteam2Steam` or Steam installation.
+- **Headless Dialogs:** `NOSTEAM2STEAM_DIALOG=none` selects the headless UI backend; tests that exercise Zenity/KDialog select the backend explicitly with `ui.set_backend()` and mock `subprocess.run`. A fixture in `tests/conftest.py` additionally intercepts any `zenity`/`kdialog` process.
+- **No Network:** an autouse fixture makes outgoing TCP/UDP connections fail immediately; HTTP calls must be mocked (`requests.Session.get`).
+- **Temporary Filesystem Sandboxing:** All file generation and archive manipulation tests execute within transient `tempfile.TemporaryDirectory` instances.
 
 ### 6.2 Static Analysis and Typing Verification
 
 Code quality and interface soundness are validated through static analysis tooling:
 - **Static Type Checking:** Enforces explicit type annotations conforming to PEP 484 and PEP 526 across all module interfaces. Code must achieve 0 errors and 0 warnings under both `mypy` and `pyright`:
   ```bash
-  mypy nosteam2steam tests
-  pyright nosteam2steam tests
+  mypy src tests
+  pyright src tests
   ```
 - **Linting and Style Rules:** Formatting rules are enforced via `ruff` with a target line length of 120 characters:
   ```bash
-  ruff check nosteam2steam tests
+  ruff check src tests
   ```
 
 ---
@@ -485,9 +499,9 @@ The codebase follows a modular design isolating functional domains into dedicate
 ```
 nosteam2steam/
 ├── backup/              # Game Backup Monitor archive generation, restoration, path translation
-│   ├── archive.py       # .7z compression, integrity verification, pattern matching, atomic update
+│   ├── archive.py       # Staged .7z writes, versions (.bak/.bak.N), CRC-checked reads, safe restore
 │   ├── configs.py       # GBM configuration parsing, normalization, and ID assignment
-│   ├── conflict.py      # Timestamp, hash evaluation, and direction-aware SaveConflictContext
+│   ├── conflict.py      # Conflict and duplicate-backup dialogs (escaped Pango markup)
 │   ├── creator.py       # Automated backup generation and save path validation
 │   ├── inventory.py     # Backup cataloging, size metric calculation, and mtime incremental caching
 │   ├── lost_saves.py    # Unindexed save game discovery and alternative AppID reconciliation
@@ -495,7 +509,10 @@ nosteam2steam/
 │   ├── metadata.py      # Game Backup Monitor (GBM) XML metadata serialization and deserialization
 │   ├── path_converter.py# Windows path variable translation to Proton prefix filesystem paths
 │   ├── registry.py      # Proton prefix Windows registry (<winRegistry>) export and merge
-│   └── restore.py       # Archive extraction, save restoration, rollback, and sync engine
+│   ├── restore.py       # Backup selection per save path and rollback to previous versions
+│   ├── saveset.py       # SaveSpec (folder/pattern/file/registry), filters and content hashes
+│   ├── snapshots.py     # Pre-restore snapshots of the files a restore replaces (last 5 per game)
+│   └── sync.py          # Pure three-way sync planner (plan_sync) and per-save executor
 ├── identification/      # Discovery and heuristic classification of game binaries
 │   ├── candidates.py    # Manifest parsing, XML/YAML definitions, and candidate scoring
 │   ├── data_manager.py  # Local games catalog manager and Lutris metadata enhancement
@@ -513,28 +530,28 @@ nosteam2steam/
 │   └── scanner.py       # Inode traversal with asset directory pruning and directory caching
 ├── user_state/          # Transactional SQLite user state database subpackage
 │   ├── db.py            # UserStateDatabase connection management and domain CRUD operations
-│   ├── factory.py       # Singleton database access and legacy path resolution
-│   ├── migrations.py    # Fine-grained, independent legacy JSON auto-migration handlers
+│   ├── factory.py       # Singleton database access (user_db)
+│   ├── migrations.py    # One-shot legacy JSON import (guarded by PRAGMA user_version)
 │   ├── rows.py          # Relational row transformations and dictionary mapping
 │   ├── schema.py        # SQLite DDL tables, indexes, and legacy schema upgrades
 │   └── __init__.py      # Package public API and backward-compatible persistence exports
 ├── steam/               # Steam client ecosystem integration
-│   ├── compat.py        # Proton and Proton-GE version detection and tool configuration
-│   ├── environment.py   # Steam root, libraries discovery, active user ID, and lifecycle guards
+│   ├── compat.py        # Proton/GE detection and Steam internal tool names (proton_9, ...)
+│   ├── environment.py   # Steam root, libraries, active user, process detection (no UI)
 │   ├── grid.py          # SteamGridDB asset downloading, sizing verification, and caching
 │   ├── icon_extractor.py# Windows PE icon extraction, scoring, and ICO file packaging
 │   ├── ids.py           # CRC32 and FNV AppID / shortcut ID mathematical generation
-│   ├── shortcuts.py     # Binary VDF parsing, serialization, and alphabetical reindexing
-│   └── vdf_binary.py    # Low-level Valve Binary VDF deserializer and serializer
-├── locales/             # Compiled JSON translation catalogs for 20 language variants
+│   ├── shortcuts.py     # Shortcut registration, artwork preload, Steam-close prompt
+│   └── vdf_binary.py    # Binary VDF I/O; prunes only stale shortcuts created by this tool
+├── locales/             # JSON translation catalogs (18 languages; Valencian/Urdu aliases)
 ├── atomic.py            # Zero-dependency atomic file writing and .bak creation context manager
 ├── desktop.py           # XDG desktop entry specification generator and system installer
 ├── i18n.py              # Internationalization engine, environment locale detection, and fallback
-├── config.py            # Application paths, XDG directories, logging, and heuristic constants
+├── config.py            # App paths and constants (no import side effects, no Steam detection); logging/migration set-up
 ├── dialogs.py           # Wizard dialogs and user maintenance options
 ├── services.py          # Systemd user service management for background Syncthing integration
-├── ui.py                # Normalized abstraction layer for Zenity and KDialog dialogs
-├── utils.py             # Cryptographic BLAKE2b hashing and UI progress execution wrappers
+├── ui.py                # Zenity / KDialog / headless dialogs, markup escaping, progress
+├── utils.py             # Legacy (<= 2.0.1) save hashing, kept to read old sync records
 └── app.py               # Main menu command dispatcher and headless CLI entry point
 ```
 
@@ -548,7 +565,7 @@ When extending or modifying the codebase, the following architectural invariants
 2. **Filesystem Portability and Dynamic Root Detection:**
    Never assume fixed developer usernames or paths (such as `/home/<user>`). Paths must be dynamically resolved using:
    - `Path.home()` for user directory root.
-   - `nosteam2steam.config.ROOT_PATH` for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders).
+   - `nosteam2steam.steam.environment.STEAM_ROOT` (and `STEAM_COMPATDATA_DIR`) for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders). `config` never imports the `steam` package.
    - `nosteam2steam.config.get_nosteam2steam_dir()` for application data adhering to the XDG Base Directory specification (`~/.local/share/noSteam2Steam`).
 
 3. **Deterministic Error Handling and Structured Logging:**
@@ -564,7 +581,7 @@ When extending or modifying the codebase, the following architectural invariants
 To prevent technical debt accumulation and preserve high maintainability:
 
 1. **Parameter Arity and Typed Context Objects:**
-   Functions in domain logic must maintain arity bounded by $\le 5$ arguments. Multi-attribute state transfers (such as conflict resolution metadata) are encapsulated in immutable data structures (e.g., `SaveConflictContext` in `nosteam2steam.backup.conflict`).
+   Functions in domain logic must maintain arity bounded by $\le 5$ arguments. Multi-attribute state transfers (such as conflict resolution metadata) are encapsulated in immutable data structures (e.g., `ConflictInfo` and `SaveSpec`).
 
 2. **Provider Strategy for Extensible Detection:**
    Environment and folder discovery routines must avoid monolithic procedural branching. In `nosteam2steam.identification.folders`, detection is structured into modular providers (`_detect_heroic_folders`, `_detect_lutris_folders`, `_detect_bottles_folders`, `_detect_steam_library_folders`, `_detect_removable_media_folders`, `_detect_gog_windows_folders`), each with cyclomatic complexity bounded strictly below 10.
@@ -579,12 +596,12 @@ To prevent technical debt accumulation and preserve high maintainability:
 
 To guarantee zero data loss when upgrading from legacy versions (v1.2/v1.3 with loose JSON files and legacy directory paths) to the unified SQLite architecture:
 
-1. **Filesystem Migration and Dual-Directory Synchronization (`nosteam2steam.config`):**
-   - If only the legacy directory `~/noSteam2Steam_Data` exists, it is recursively migrated to the XDG-compliant path `~/.local/share/noSteam2Steam`.
-   - If both directories coexist, `_sync_legacy_dir_files` safely mirrors any missing configuration or database files (`sync_folders.txt`, `language.txt`, `.json` archives) to the XDG directory without overwriting existing entries.
+1. **One-Shot Directory Migration (`nosteam2steam.config.migrate_legacy_data_dir`):**
+   - Importing `nosteam2steam.config` has no side effects: it only computes paths. The data directory is always `$XDG_DATA_HOME/noSteam2Steam`.
+   - At start-up `app.main` calls `migrate_legacy_data_dir()`, which copies entries missing from the XDG directory out of `~/noSteam2Steam_Data` (never overwriting) and writes a `.legacy_migrated` marker so it runs only once. It then creates the data directories and configures logging.
 
-2. **Fine-Grained Independent Auto-Migration (`nosteam2steam.user_state`):**
-   - The migration engine executes independent table-level checks (`installed_games`, `unmatched_candidates`, `backup_inventory`, `sync_audit_records`). Pre-existing records in one table do not inhibit the migration of legacy data into empty tables.
+2. **One-Shot JSON Import (`nosteam2steam.user_state`):**
+   - Legacy JSON files are imported once per database, guarded by `PRAGMA user_version`. Data the user clears later is not resurrected from old JSON files. `--migrate` forces a new import.
    - Migrations employ non-destructive SQL semantics (`INSERT OR IGNORE`), preventing inadvertent overwrites of user selections, metadata overrides, or existing Steam shortcuts (`is_steam_linked = 1`).
    - Legacy Steam shortcut mappings (`steam_id_mapping.json`) are seamlessly merged via `_upsert_single_steam_shortcut`.
    - Legacy file fallbacks (`_resolve_legacy_file`) ensure data recovery even if files reside strictly in the legacy home directory.

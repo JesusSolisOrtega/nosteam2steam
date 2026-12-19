@@ -232,5 +232,14 @@
   "Storage Management": "Gestión de almacenamiento",
   "Select a storage maintenance task:": "Seleccione una tarea de mantenimiento de almacenamiento:",
   "Settings and System Tools": "Ajustes y herramientas del sistema",
-  "Select a configuration or maintenance option:": "Seleccione una opción de configuración o mantenimiento:"
+  "Select a configuration or maintenance option:": "Seleccione una opción de configuración o mantenimiento:",
+  "Backup": "Copia de seguridad",
+  "Conflicts left for later: {names}": "Conflictos pendientes: {names}",
+  "Errors (see log): {names}": "Errores (ver registro): {names}",
+  "Local save": "Partida local",
+  "New backups created: {count}": "Copias nuevas creadas: {count}",
+  "Rollback failed. See the log for details.": "No se pudo revertir. Consulte el registro para más detalles.",
+  "Skip this game for now (decide later)": "Omitir este juego por ahora (decidir más tarde)",
+  "Synchronized/verified saves: {count}": "Partidas sincronizadas/verificadas: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copias de conflicto de Syncthing (ignoradas; conserve la versión correcta y elimine el resto): {names}"
 }

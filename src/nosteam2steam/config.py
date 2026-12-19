@@ -1,90 +1,87 @@
+"""Application paths and static configuration.
+
+Importing this module has no side effects: it computes paths but does not create
+directories, copy legacy data or configure logging. The application entry point
+calls :func:`ensure_data_dirs`, :func:`migrate_legacy_data_dir` and
+:func:`configure_logging` once at start-up.
+"""
+
 import logging
-import os
-import sys
-from pathlib import Path
 from logging.handlers import RotatingFileHandler
+import os
+from pathlib import Path
+import shutil
+from typing import Optional
+
+APP_DIR_NAME = "noSteam2Steam"
+LEGACY_DIR_NAME = "noSteam2Steam_Data"
+LEGACY_MIGRATION_MARKER = ".legacy_migrated"
+LOG_FORMAT = "%(asctime)s - %(levelname)s - %(message)s"
 
 
-def _sync_legacy_dir_files(legacy_dir: Path, xdg_dir: Path) -> None:
-    """Safely synchronizes missing files from legacy directory to XDG directory."""
-    try:
-        import shutil
+def _xdg_data_dir() -> Path:
+    xdg_data_home = os.getenv("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+    return Path(xdg_data_home) / APP_DIR_NAME
 
-        for item in legacy_dir.iterdir():
-            target = xdg_dir / item.name
-            if not target.exists():
-                if item.is_file():
-                    shutil.copy2(str(item), str(target))
-                elif item.is_dir() and item.name != "indexes":
-                    shutil.copytree(str(item), str(target))
-    except Exception:
-        pass
+
+def _legacy_data_dir() -> Path:
+    return Path.home() / LEGACY_DIR_NAME
 
 
 def get_nosteam2steam_dir() -> Path:
-    """
-    Returns the application data directory following the XDG Base Directory specification.
-    If a legacy directory (~/noSteam2Steam_Data) exists, it is migrated to preserve existing configuration.
-    """
-    legacy_dir = Path.home() / "noSteam2Steam_Data"
-    xdg_data_home = Path(os.getenv("XDG_DATA_HOME", Path.home() / ".local/share"))
-    xdg_dir = xdg_data_home / "noSteam2Steam"
+    """Returns the application data directory (``$XDG_DATA_HOME/noSteam2Steam``).
 
-    if legacy_dir.exists() and not xdg_dir.exists():
+    Data from the legacy ``~/noSteam2Steam_Data`` directory is copied here once at
+    start-up by :func:`migrate_legacy_data_dir`.
+    """
+    return _xdg_data_dir()
+
+
+def _sync_legacy_dir_files(legacy_dir: Path, xdg_dir: Path) -> int:
+    """Copies files missing in ``xdg_dir`` from ``legacy_dir``. Returns the number of entries copied."""
+    copied = 0
+    for item in legacy_dir.iterdir():
+        target = xdg_dir / item.name
+        if target.exists() or item.name == "indexes":
+            continue
         try:
-            xdg_dir.parent.mkdir(parents=True, exist_ok=True)
-            import shutil
+            if item.is_file():
+                shutil.copy2(str(item), str(target))
+                copied += 1
+            elif item.is_dir():
+                shutil.copytree(str(item), str(target))
+                copied += 1
+        except OSError as e:
+            logging.getLogger(__name__).warning(f"Could not migrate legacy entry {item}: {e}")
+    return copied
 
-            shutil.copytree(str(legacy_dir), str(xdg_dir))
-            return xdg_dir
-        except Exception:
-            return legacy_dir
 
-    if xdg_dir.exists():
-        if legacy_dir.exists():
-            _sync_legacy_dir_files(legacy_dir, xdg_dir)
+def migrate_legacy_data_dir() -> Optional[Path]:
+    """One-shot migration of ``~/noSteam2Steam_Data`` into the XDG data directory.
+
+    Runs at most once (a marker file is written into the XDG directory). Returns the
+    XDG directory when a migration happened, ``None`` otherwise.
+    """
+    legacy_dir = _legacy_data_dir()
+    xdg_dir = _xdg_data_dir()
+    marker = xdg_dir / LEGACY_MIGRATION_MARKER
+    if not legacy_dir.is_dir() or marker.exists():
+        return None
+    try:
+        xdg_dir.mkdir(parents=True, exist_ok=True)
+        _sync_legacy_dir_files(legacy_dir, xdg_dir)
+        marker.write_text("1\n", encoding="utf-8")
         return xdg_dir
-
-    if legacy_dir.exists():
-        return legacy_dir
-
-    xdg_dir.mkdir(parents=True, exist_ok=True)
-    return xdg_dir
-
-
-def get_resource_path(relative_path: str) -> str:
-    """Resolves path to static resources, supporting standalone PyInstaller bundles and source trees."""
-    base_path = getattr(sys, "_MEIPASS", None)
-    if base_path:
-        target = os.path.join(base_path, relative_path)
-        if os.path.exists(target):
-            return target
-    pkg_dir = os.path.dirname(os.path.abspath(__file__))
-    in_pkg = os.path.join(pkg_dir, relative_path)
-    if os.path.exists(in_pkg):
-        return in_pkg
-    src_dir = os.path.dirname(pkg_dir)
-    in_src = os.path.join(src_dir, relative_path)
-    if os.path.exists(in_src):
-        return in_src
-    repo_dir = os.path.dirname(src_dir)
-    in_repo = os.path.join(repo_dir, relative_path)
-    if os.path.exists(in_repo):
-        return in_repo
-    return in_repo
+    except OSError as e:
+        logging.getLogger(__name__).error(f"Legacy data migration failed: {e}")
+        return None
 
 
 # main modules files paths
 SCRIPT_DIR = get_nosteam2steam_dir()
-
-log_file = SCRIPT_DIR / "no_steam_to_steam.log"
-file_handler = RotatingFileHandler(str(log_file), maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
-file_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
-
-console_handler = logging.StreamHandler()
-console_handler.setFormatter(logging.Formatter("%(asctime)s - %(levelname)s - %(message)s"))
-
-logging.basicConfig(level=logging.INFO, handlers=[file_handler, console_handler])
+LOG_FILE = SCRIPT_DIR / "no_steam_to_steam.log"
+TEMP_DIR = SCRIPT_DIR / "tmp"
+SNAPSHOTS_DIR = SCRIPT_DIR / "snapshots"
 
 logger = logging.getLogger(__name__)
 
@@ -113,19 +110,39 @@ YAML_FILE = os.path.join(SCRIPT_DIR, "manifest.yaml")
 XML_URL = "https://github.com/MikeMaximus/gbm-web/blob/gh-pages/GBM_Official.xml?raw=true"
 YAML_URL = "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/master/data/manifest.yaml"
 
-# Saves related paths and Steam libraries
-from nosteam2steam.steam.environment import get_steam_root
-
-STEAM_ROOT = get_steam_root()
-STEAMDECK_PATH = STEAM_ROOT / "steamapps/compatdata"
-STEAM_USERDATA_DIR = (
-    str(STEAM_ROOT / "userdata")
-    if (STEAM_ROOT / "userdata").exists()
-    else os.path.expanduser("~/.local/share/Steam/userdata")
-)
 DEFAULT_BACKUPS_PATH = Path.home() / "Backups"
 ALTERNATIVE_BACKUPS_PATH_FILE = SCRIPT_DIR / "alternative_backups_path.txt"
-ROOT_PATH = STEAM_ROOT
+
+
+def ensure_data_dirs() -> None:
+    """Creates the application data directories (idempotent)."""
+    for directory in (SCRIPT_DIR, TEMP_DIR, SNAPSHOTS_DIR):
+        Path(directory).mkdir(parents=True, exist_ok=True)
+
+
+_logging_configured = False
+
+
+def configure_logging(level: int = logging.INFO, console: bool = True) -> None:
+    """Installs the rotating file handler and console handler on the root logger (once)."""
+    global _logging_configured
+    if _logging_configured:
+        return
+    root = logging.getLogger()
+    root.setLevel(level)
+    formatter = logging.Formatter(LOG_FORMAT)
+    try:
+        Path(SCRIPT_DIR).mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(str(LOG_FILE), maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        file_handler.setFormatter(formatter)
+        root.addHandler(file_handler)
+    except OSError as e:
+        print(f"Warning: cannot write log file {LOG_FILE}: {e}")
+    if console:
+        console_handler = logging.StreamHandler()
+        console_handler.setFormatter(formatter)
+        root.addHandler(console_handler)
+    _logging_configured = True
 
 
 def get_backups_directory() -> Path:
@@ -257,7 +274,7 @@ IGNORED_DIRS = {
     "installer",
     "installers",
     "setup",
-    "noSteam2Steam",
+    "nosteam2steam",
 }
 
 ASSET_DIRS = {
@@ -303,8 +320,6 @@ HEROIC_PATHS = [
     os.path.join(Path.home(), ".var", "app", "com.heroicgameslauncher.hgl", "config", "heroic", "config.json"),
     os.path.join(Path.home(), ".config", "heroic", "gamesConfig.json"),
     os.path.join(Path.home(), ".var", "app", "com.heroicgameslauncher.hgl", "config", "heroic", "gamesConfig.json"),
-    os.path.join(os.getenv("APPDATA", ""), "heroic", "gamesConfig.json"),
-    os.path.join(Path.home(), "Library", "Application Support", "heroic", "gamesConfig.json"),
 ]
 
 LUTRIS_CONFIG_PATHS = [
@@ -312,51 +327,10 @@ LUTRIS_CONFIG_PATHS = [
     os.path.join(Path.home(), ".var", "app", "net.lutris.Lutris", "config", "lutris", "lutris.conf"),
 ]
 
-GOG_PATHS = [
-    os.path.join(os.getenv("PROGRAMFILES", ""), "GOG Galaxy", "Games"),
-    os.path.join(os.getenv("LOCALAPPDATA", ""), "GOG.com", "Galaxy", "Configuration", "config.json"),
-]
-
 SERVICE_FILE = Path("~/.config/systemd/user/syncthingy.service").expanduser()
-
-# SteamID generation and calculations (re-exported for compatibility)
-from nosteam2steam.steam.ids import (
-    STEAMID64_BASE,
-    accountid_to_steamid64,
-    generate_app_id,
-    generate_preliminary_id,
-    generate_short_app_id,
-    generate_shortcut_id,
-    steamid64_to_accountid,
-)
-
-# Steam environment and runtime detection (re-exported for compatibility)
-from nosteam2steam.steam.environment import (
-    CONFIG_VDF_PATH,
-    LOGINUSERS_PATH,
-    LOGINUSERS_PATHS,
-    PROTON_DIRS,
-    PROTON_GE_DIRS,
-    SHORTCUTS_FILE,
-    get_all_compatdata_dirs,
-    get_current_user,
-    get_latest_proton,
-    get_latest_proton_ge,
-    get_localconfig_path,
-    get_proton_version,
-    get_shortcuts_path,
-    get_steam_library_folders,
-    get_steam_root,
-    get_steam_username,
-    get_user_config_dir,
-)
 
 __all__ = [
     "SCRIPT_DIR",
-    "ROOT_PATH",
-    "STEAM_ROOT",
-    "STEAMDECK_PATH",
-    "STEAM_USERDATA_DIR",
     "DEFAULT_BACKUPS_PATH",
     "ALTERNATIVE_BACKUPS_PATH_FILE",
     "DEFAULT_SYNC_FOLDER",
@@ -383,32 +357,12 @@ __all__ = [
     "GENERIC_EXECUTABLE_STEMS",
     "HEROIC_PATHS",
     "LUTRIS_CONFIG_PATHS",
-    "GOG_PATHS",
     "get_nosteam2steam_dir",
-    "get_resource_path",
+    "ensure_data_dirs",
+    "configure_logging",
+    "migrate_legacy_data_dir",
+    "TEMP_DIR",
+    "SNAPSHOTS_DIR",
+    "LOG_FILE",
     "get_backups_directory",
-    "get_steam_root",
-    "get_steam_library_folders",
-    "get_all_compatdata_dirs",
-    "get_current_user",
-    "get_steam_username",
-    "get_user_config_dir",
-    "get_shortcuts_path",
-    "get_localconfig_path",
-    "get_proton_version",
-    "get_latest_proton",
-    "get_latest_proton_ge",
-    "CONFIG_VDF_PATH",
-    "LOGINUSERS_PATH",
-    "LOGINUSERS_PATHS",
-    "PROTON_DIRS",
-    "PROTON_GE_DIRS",
-    "SHORTCUTS_FILE",
-    "STEAMID64_BASE",
-    "accountid_to_steamid64",
-    "steamid64_to_accountid",
-    "generate_app_id",
-    "generate_short_app_id",
-    "generate_shortcut_id",
-    "generate_preliminary_id",
 ]

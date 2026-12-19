@@ -232,5 +232,14 @@
   "Storage Management": "저장 공간 관리",
   "Select a storage maintenance task:": "저장 공간 유지 관리 작업을 선택하세요:",
   "Settings and System Tools": "설정 및 시스템 도구",
-  "Select a configuration or maintenance option:": "구성 또는 유지 관리 옵션을 선택하세요:"
+  "Select a configuration or maintenance option:": "구성 또는 유지 관리 옵션을 선택하세요:",
+  "Backup": "백업",
+  "Conflicts left for later: {names}": "나중에 결정할 충돌: {names}",
+  "Errors (see log): {names}": "오류 (로그 참조): {names}",
+  "Local save": "로컬 세이브",
+  "New backups created: {count}": "새로 만든 백업: {count}",
+  "Rollback failed. See the log for details.": "롤백에 실패했습니다. 자세한 내용은 로그를 확인하세요.",
+  "Skip this game for now (decide later)": "지금은 이 게임 건너뛰기 (나중에 결정)",
+  "Synchronized/verified saves: {count}": "동기화/확인된 세이브: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing 충돌 사본(무시됨; 올바른 버전을 유지하고 나머지는 삭제하세요): {names}"
 }

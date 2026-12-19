@@ -9,7 +9,6 @@ from typing import List, Set, Union
 
 from nosteam2steam.config import (
     DEFAULT_SYNC_FOLDER,
-    GOG_PATHS,
     HEROIC_PATHS,
     LUTRIS_CONFIG_PATHS,
     SYNC_FOLDERS_FILE,
@@ -109,7 +108,7 @@ def _detect_steam_library_folders() -> Set[str]:
     """Discovers non-Steam 'Games' folders adjacent to Steam library roots."""
     detected: Set[str] = set()
     try:
-        from nosteam2steam.config import get_steam_library_folders
+        from nosteam2steam.steam.environment import get_steam_library_folders
 
         for lib in get_steam_library_folders():
             lib_games = lib / "Games"
@@ -172,29 +171,6 @@ def _detect_removable_media_folders() -> Set[str]:
     return detected
 
 
-def _detect_gog_windows_folders() -> Set[str]:
-    """Discovers GOG Galaxy library paths on Windows environments."""
-    detected: Set[str] = set()
-    if os.name != "nt":
-        return detected
-
-    for path in GOG_PATHS:
-        if not os.path.exists(path):
-            continue
-        if path.endswith(".json"):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-                    if "libraryPath" in cfg:
-                        detected.add(cfg["libraryPath"])
-            except Exception:
-                continue
-        else:
-            detected.add(os.path.join(Path.home(), "GOG Games"))
-
-    return detected
-
-
 def get_default_sync_folders() -> List[str]:
     """
     Discovers default game installation folders across multiple Linux distributions,
@@ -207,7 +183,6 @@ def get_default_sync_folders() -> List[str]:
         _detect_bottles_folders,
         _detect_steam_library_folders,
         _detect_removable_media_folders,
-        _detect_gog_windows_folders,
     )
 
     for detector in detectors:
@@ -217,18 +192,6 @@ def get_default_sync_folders() -> List[str]:
             logger.debug(f"Detector {detector.__name__} failed: {e}")
 
     return list(folders)
-
-
-def save_sync_folders(folders: List[str], file_path: Union[Path, str] = SYNC_FOLDERS_FILE) -> None:
-    """Persists chosen sync folders to disk."""
-    try:
-        from nosteam2steam.atomic import atomic_write
-
-        with atomic_write(Path(file_path), mode="w", encoding="utf-8") as f:
-            for folder in folders:
-                f.write(f"{folder}\n")
-    except Exception as e:
-        logger.error(f"Error saving sync folders: {e}")
 
 
 def load_sync_folders(file_path: Union[Path, str] = SYNC_FOLDERS_FILE) -> List[str]:
@@ -274,6 +237,5 @@ def get_sync_folders() -> List[str]:
 __all__ = [
     "get_default_sync_folders",
     "get_sync_folders",
-    "save_sync_folders",
     "load_sync_folders",
 ]

@@ -5,7 +5,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
-from typing import Any, Generator, IO, Optional, Union
+from typing import IO, Any, Generator, Optional, Union
 import uuid
 
 logger = logging.getLogger(__name__)

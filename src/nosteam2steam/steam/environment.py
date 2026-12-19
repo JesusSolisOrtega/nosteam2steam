@@ -4,12 +4,10 @@ import logging
 import os
 from pathlib import Path
 import subprocess
-import time
 from typing import Any, Dict, List, Optional
+
 import vdf
 
-from nosteam2steam import ui
-from nosteam2steam.i18n import _
 from nosteam2steam.steam.ids import steamid64_to_accountid
 
 logger = logging.getLogger(__name__)
@@ -99,7 +97,9 @@ def get_all_compatdata_dirs(steam_root: Optional[Path] = None) -> List[Path]:
     return compat_dirs
 
 
-_DETECTED_STEAM = get_steam_root()
+STEAM_ROOT = get_steam_root()
+STEAM_COMPATDATA_DIR = STEAM_ROOT / "steamapps" / "compatdata"
+_DETECTED_STEAM = STEAM_ROOT
 STEAM_USERDATA_DIR = (
     str(_DETECTED_STEAM / "userdata")
     if (_DETECTED_STEAM / "userdata").exists()
@@ -135,34 +135,6 @@ PROTON_GE_DIRS = [
     "/usr/local/share/steam/compatibilitytools.d",
     "/usr/share/compatibilitytools.d",
 ]
-
-
-def _get_config():
-    try:
-        import nosteam2steam.config as cfg
-
-        return cfg
-    except ImportError:
-        return None
-
-
-def get_steam_username(user_id: str) -> str:
-    """Reads username alias from localconfig.vdf for a given user AccountID."""
-    localconfig_path = os.path.join(STEAM_USERDATA_DIR, user_id, "config", "localconfig.vdf")
-    if not os.path.exists(localconfig_path):
-        logger.warning(f"File {localconfig_path} does not exist.")
-        return user_id
-
-    try:
-        with open(localconfig_path, "r", encoding="utf-8") as f:
-            localconfig = vdf.load(f)
-
-        friends_section = localconfig.get("UserLocalConfigStore", {}).get("friends", {})
-        user_info = friends_section.get(user_id, {})
-        return str(user_info.get("name", user_id))
-    except Exception as e:
-        logger.error(f"Error reading localconfig.vdf: {e}")
-        return user_id
 
 
 def _parse_most_recent_or_latest_user(users: Dict[str, Any]) -> Optional[str]:
@@ -221,8 +193,7 @@ def get_current_user() -> Optional[str]:
     Prioritizes loginusers.vdf with MostRecent=1, falling back to modification timestamps
     and userdata directory inspection.
     """
-    paths = getattr(_get_config(), "LOGINUSERS_PATHS", LOGINUSERS_PATHS)
-    user = _resolve_user_from_loginusers(paths)
+    user = _resolve_user_from_loginusers(LOGINUSERS_PATHS)
     if user:
         return user
     return _resolve_user_from_userdata_dir(STEAM_USERDATA_DIR)
@@ -244,20 +215,6 @@ def get_shortcuts_path(user_id: Optional[str] = None) -> Optional[str]:
     return os.path.join(config_dir, SHORTCUTS_FILE)
 
 
-def get_localconfig_path(user_id: Optional[str] = None) -> Optional[str]:
-    """Returns absolute path to localconfig.vdf for user."""
-    config_dir = get_user_config_dir(user_id)
-    if not config_dir:
-        return None
-    return os.path.join(config_dir, "localconfig.vdf")
-
-
-from nosteam2steam.steam.compat import (  # noqa: E402
-    get_latest_proton,
-    get_latest_proton_ge,
-    get_proton_version,
-)
-
 __all__ = [
     "STEAM_USERDATA_DIR",
     "SHORTCUTS_FILE",
@@ -266,15 +223,13 @@ __all__ = [
     "LOGINUSERS_PATHS",
     "PROTON_DIRS",
     "PROTON_GE_DIRS",
-    "get_steam_username",
     "get_current_user",
     "get_shortcuts_path",
-    "get_localconfig_path",
-    "get_latest_proton",
-    "get_latest_proton_ge",
-    "get_proton_version",
     "is_steamdeck_gamemode",
-    "ensure_steam_closed",
+    "is_steam_running",
+    "shutdown_steam",
+    "STEAM_ROOT",
+    "STEAM_COMPATDATA_DIR",
 ]
 
 
@@ -286,42 +241,27 @@ def is_steamdeck_gamemode() -> bool:
     )
 
 
-def ensure_steam_closed() -> bool:
-    """
-    Checks if Steam is running. In SteamOS Desktop Mode, modifying shortcuts.vdf
-    while Steam is open often causes Steam to overwrite shortcuts with its in-memory state on exit.
-    Prompts the user to close Steam gracefully if running in Desktop Mode.
-    In Game Mode, shutdown is skipped to avoid killing the active session.
-    """
-    if is_steamdeck_gamemode():
-        logger.info("Running in SteamOS Game Mode; skipping steam shutdown to preserve session.")
-        return True
+def is_steam_running() -> bool:
+    """Returns True when a Steam client process is running."""
+    try:
+        return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
+    except OSError as e:
+        logger.debug(f"Could not query Steam process: {e}")
+        return False
+
+
+def shutdown_steam(timeout_seconds: int = 8) -> bool:
+    """Asks Steam to shut down and waits until the process exits. Returns True if it stopped."""
+    import time
 
     try:
-        res = subprocess.run(["pgrep", "-x", "steam"], capture_output=True, text=True)
-        if res.returncode == 0:
-            should_close = ui.ask_question(
-                title=_("Steam is running"),
-                text=_(
-                    "Steam is currently running in the background.\n\n"
-                    "To ensure new games are saved properly to shortcuts.vdf, Steam should be closed.\n\n"
-                    "Do you want to close Steam now?"
-                ),
-                ok_label=_("Close Steam"),
-                cancel_label=_("Continue anyway"),
-                width=400,
-            )
-            if should_close:
-                with ui.progress_dialog(title=_("Steam"), text=_("Closing Steam client gracefully...")):
-                    subprocess.run(["steam", "-shutdown"])
-                    for _attempt in range(8):
-                        time.sleep(1)
-                        if subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode != 0:
-                            break
-                logger.info("Steam shutdown initiated.")
-            else:
-                logger.warning("User chose to keep Steam running while modifying shortcuts.")
-        return True
-    except Exception as e:
-        logger.error(f"Error checking Steam process: {e}")
-        return True
+        subprocess.run(["steam", "-shutdown"], capture_output=True)
+    except OSError as e:
+        logger.error(f"Could not request Steam shutdown: {e}")
+        return False
+    for _attempt in range(timeout_seconds):
+        time.sleep(1)
+        if not is_steam_running():
+            logger.info("Steam shut down.")
+            return True
+    return not is_steam_running()

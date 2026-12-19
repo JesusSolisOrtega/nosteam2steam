@@ -1,99 +1,110 @@
 """Inventory indexing and synchronization records for game save backups."""
 
 from datetime import datetime
+import hashlib
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+import time
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
-from nosteam2steam.config import (
-    INVENTORY_FILE,
-    USER_STATE_DB_FILE,
-    get_backups_directory,
-)
-from nosteam2steam.backup.archive import load_metadata_from_7z
-from nosteam2steam.user_state import resolve_user_state_db
+from nosteam2steam.backup.archive import is_sync_conflict_copy
+from nosteam2steam.backup.metadata import load_metadata_from_7z
+from nosteam2steam.backup.sync import SyncRecords
+from nosteam2steam.config import get_backups_directory
+from nosteam2steam.user_state import UserStateDatabase, user_db
 
 logger = logging.getLogger(__name__)
 
 
-def load_games_mapping(db_or_path: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+def load_games_mapping(db: Optional[UserStateDatabase] = None) -> Optional[Dict[str, Any]]:
     """Loads game ID mapping dictionary from UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="shortcuts")
-        return user_db.get_steam_shortcuts()
+        return user_db(db).get_steam_shortcuts()
     except Exception as e:
         logger.error(f"Error loading game mapping from user state: {e}")
         return None
 
 
-def load_sync_record(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def load_sync_record(db: Optional[UserStateDatabase] = None) -> SyncRecords:
     """Loads synchronization audit record from UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="sync")
-        return user_db.get_sync_records()
+        return cast(SyncRecords, user_db(db).get_sync_records())
     except Exception as e:
         logger.debug(f"Error loading sync records: {e}")
         return {}
 
 
-def save_sync_record(record: Dict[str, Any], db_or_path: Optional[Any] = None) -> None:
+def save_sync_record(record: SyncRecords, db: Optional[UserStateDatabase] = None) -> None:
     """Persists synchronization audit record to UserStateDatabase."""
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="sync")
-        user_db.save_sync_records(record)
+        user_db(db).save_sync_records(cast(Dict[str, Dict[str, Any]], record))
     except Exception as e:
         logger.error(f"Error saving sync records: {e}")
 
 
-def _resolve_target_mtime(file_path: Union[str, Path]) -> Optional[float]:
-    p = Path(file_path)
-    if p.exists():
-        return p.stat().st_mtime
-    if str(file_path) == str(INVENTORY_FILE):
-        db_p = Path(USER_STATE_DB_FILE)
-        if db_p.exists():
-            return db_p.stat().st_mtime
-    return None
+INVENTORY_MAX_AGE_SECONDS = 7 * 24 * 3600
 
 
-def _has_newer_backup_archive(backups_path: Optional[Union[str, Path]], inv_mtime: float) -> bool:
-    if not backups_path:
+def _archive_files(folder: Path) -> List[Path]:
+    return [
+        f
+        for f in folder.iterdir()
+        if f.is_file() and f.suffix.lower() == ".7z" and not is_sync_conflict_copy(f)
+    ]
+
+
+def find_sync_conflict_copies(backups_path: Union[str, Path]) -> List[Path]:
+    """Syncthing conflict copies of archives in ``backups_path`` (they are never used as backups)."""
+    root = Path(backups_path)
+    found: List[Path] = []
+    if not root.is_dir():
+        return found
+    for folder in sorted(d for d in root.iterdir() if d.is_dir()):
+        try:
+            found.extend(
+                sorted(f for f in folder.iterdir() if f.is_file() and is_sync_conflict_copy(f))
+            )
+        except OSError as e:
+            logger.debug(f"Could not list {folder}: {e}")
+    return found
+
+
+def backups_fingerprint(backups_path: Union[str, Path]) -> str:
+    """Fingerprint of the archives in ``backups_path`` (names, sizes, mtimes; no file is read).
+
+    The inventory is valid only for the folder state it was built from. Comparing this
+    fingerprint, rather than timestamps, also notices archives that arrive from another
+    device: Syncthing keeps the original modification time, which can be older than the
+    last inventory.
+    """
+    root = Path(backups_path)
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update(str(root.resolve()).encode("utf-8", "surrogateescape"))
+    if root.is_dir():
+        for folder in sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: d.name):
+            try:
+                archives = sorted(_archive_files(folder), key=lambda f: f.name)
+            except OSError:
+                continue
+            for archive in archives:
+                try:
+                    st = archive.stat()
+                except OSError:
+                    continue
+                line = f"\n{folder.name}/{archive.name}\0{st.st_size}\0{st.st_mtime_ns}"
+                digest.update(line.encode("utf-8", "surrogateescape"))
+    return digest.hexdigest()
+
+
+def inventory_is_current(database: UserStateDatabase, backups_path: Union[str, Path]) -> bool:
+    """True when the stored inventory describes the current backups folder and is recent."""
+    fingerprint, generated_at = database.get_inventory_state()
+    if not fingerprint or generated_at is None:
         return False
-    bp = Path(backups_path)
-    if not bp.exists():
+    if not 0 <= time.time() - generated_at <= INVENTORY_MAX_AGE_SECONDS:
         return False
-    for sub in bp.iterdir():
-        if sub.is_dir():
-            for f in sub.glob("*.7z"):
-                if f.stat().st_mtime > inv_mtime:
-                    return True
-    return False
-
-
-def file_needs_update(
-    file_path: Union[str, Path],
-    backups_path: Optional[Union[str, Path]] = None,
-    days_threshold: int = 7,
-) -> bool:
-    """Checks whether the file is missing, older than backup archives, or exceeds days threshold."""
-    try:
-        inv_mtime = _resolve_target_mtime(file_path)
-        if inv_mtime is None:
-            return True
-
-        if _has_newer_backup_archive(backups_path, inv_mtime):
-            return True
-
-        modification_date = datetime.fromtimestamp(inv_mtime)
-        current_date = datetime.now()
-        days_diff = (current_date - modification_date).days
-        return days_diff > days_threshold
-    except FileNotFoundError:
-        return True
-    except Exception as e:
-        logger.error(f"Error checking file age: {e}")
-        return True
+    return fingerprint == backups_fingerprint(backups_path)
 
 
 def get_files_date(path: Union[str, Path]) -> Optional[datetime]:
@@ -120,11 +131,10 @@ def get_files_date(path: Union[str, Path]) -> Optional[datetime]:
     return datetime.fromtimestamp(max_mtime) if max_mtime is not None else None
 
 
-def _load_inventory_cache(db_or_path: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:
+def _load_inventory_cache(db: Optional[UserStateDatabase] = None) -> Dict[str, Dict[str, Any]]:
     existing_cache: Dict[str, Dict[str, Any]] = {}
     try:
-        user_db = resolve_user_state_db(db_or_path, legacy_json_type="inventory")
-        raw_inv = user_db.get_backup_inventory()
+        raw_inv = user_db(db).get_backup_inventory()
         for g_name, entries in raw_inv.items():
             for entry in entries:
                 f_name = entry.get("folder")
@@ -148,8 +158,9 @@ def _resolve_archive_metadata(
     current_size = file_stat.st_size
     cached_file_meta = cached_files.get(file_7z.name)
 
-    # Fast path: reuse cached metadata if mtime matches
-    if cached_folder and cached_file_meta and "original_path" in cached_file_meta:
+    # Fast path: reuse cached metadata if mtime matches (entries cached before FileType/
+    # ExcludeList were stored are re-read once)
+    if cached_folder and cached_file_meta and "original_path" in cached_file_meta and "FileType" in cached_file_meta:
         try:
             cached_dt = datetime.fromisoformat(cached_file_meta["modification_date"])
             if abs(cached_dt.timestamp() - current_mtime) < 1.0:
@@ -160,6 +171,8 @@ def _resolve_archive_metadata(
                         "original_path": cached_file_meta["original_path"],
                         "folder_save": cached_file_meta.get("folder_save", "true"),
                         "process_name": cached_folder.get("executable", ""),
+                        "FileType": cached_file_meta.get("FileType", ""),
+                        "ExcludeList": cached_file_meta.get("ExcludeList", ""),
                     },
                     "timestamp": current_mtime,
                     "size_bytes": cached_file_meta.get("size_bytes", current_size),
@@ -197,6 +210,8 @@ def _build_game_entry(
             b["file"]: {
                 "original_path": b["metadata"]["original_path"],
                 "folder_save": b["metadata"].get("folder_save", "true"),
+                "FileType": b["metadata"].get("FileType", ""),
+                "ExcludeList": b["metadata"].get("ExcludeList", ""),
                 "modification_date": datetime.fromtimestamp(b["timestamp"]).isoformat(),
                 "size_bytes": b.get("size_bytes", 0),
                 "has_registry": b.get("has_registry", False),
@@ -213,7 +228,7 @@ def _scan_folder_for_game_entry(
     if not folder.is_dir():
         return None
 
-    files_7z = [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() == ".7z"]
+    files_7z = _archive_files(folder)
     if not files_7z:
         logger.warning(f"Warning: No .7z files found in {folder.name}")
         return None
@@ -236,8 +251,7 @@ def _scan_folder_for_game_entry(
 
 def generate_games_inventory(
     backups_path: Optional[Union[str, Path]] = None,
-    inventory_path: Optional[Union[str, Path]] = None,
-    db_or_path: Optional[Any] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Scans the backups directory, extracts metadata from .7z archives,
@@ -249,8 +263,10 @@ def generate_games_inventory(
     backups_path = Path(backups_path)
     backups_path.mkdir(parents=True, exist_ok=True)
 
-    user_db = resolve_user_state_db(db_or_path or inventory_path, legacy_json_type="inventory")
-    existing_cache = _load_inventory_cache(user_db)
+    database = user_db(db)
+    # Taken before scanning: an archive that changes during the scan makes the next check fail.
+    fingerprint = backups_fingerprint(backups_path)
+    existing_cache = _load_inventory_cache(database)
 
     for folder in backups_path.iterdir():
         res = _scan_folder_for_game_entry(folder, existing_cache)
@@ -258,29 +274,28 @@ def generate_games_inventory(
             game_name, game_entry = res
             inventory.setdefault(game_name, []).append(game_entry)
 
-    user_db.save_backup_inventory(inventory)
+    database.save_backup_inventory(inventory, fingerprint=fingerprint)
     logger.info("Inventory generated and saved to UserStateDatabase")
     return inventory
 
 
 def load_games_backup_inventory(
-    db_or_path: Optional[Any] = None,
-    inventory_path: Optional[Union[str, Path]] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Loads inventory from UserStateDatabase, generating it if absent or outdated.
     """
     backups_path = Path(get_backups_directory())
     backups_path.mkdir(parents=True, exist_ok=True)
-    user_db = resolve_user_state_db(db_or_path or inventory_path, legacy_json_type="inventory")
+    database = user_db(db)
 
     try:
-        cached_db = user_db.get_backup_inventory()
-        if cached_db and not file_needs_update(user_db.db_path, backups_path=backups_path):
+        cached_db = database.get_backup_inventory()
+        if cached_db and inventory_is_current(database, backups_path):
             return cached_db
 
         logger.info("Inventory is absent or outdated. Generating inventory...")
-        return generate_games_inventory(backups_path=backups_path, db_or_path=user_db)
+        return generate_games_inventory(backups_path=backups_path, db=database)
     except Exception as e:
         logger.error(f"Error loading or generating inventory: {e}")
         return None

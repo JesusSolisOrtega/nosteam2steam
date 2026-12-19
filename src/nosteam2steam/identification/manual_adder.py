@@ -1,13 +1,13 @@
-import json
+from __future__ import annotations
+
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from nosteam2steam import ui
-from nosteam2steam.atomic import atomic_write
+from nosteam2steam.config import INDEX_DIR
 from nosteam2steam.i18n import _
-from nosteam2steam.config import DEFAULT_GAMES_INFO_PATH, INDEX_DIR, UNMATCHED_CANDIDATES_FILE
 from nosteam2steam.identification.data_manager import GameDataManager
 from nosteam2steam.identification.heuristics import (
     GENERIC_NAMES,
@@ -17,9 +17,14 @@ from nosteam2steam.identification.heuristics import (
 )
 from nosteam2steam.identification.lutris import (
     format_lutris_game_data,
+)
+from nosteam2steam.identification.lutris import (
     search_lutris_games as _lutris_search,
 )
 from nosteam2steam.identification.manifests import ManifestRepository
+
+if TYPE_CHECKING:
+    from nosteam2steam.user_state import UserStateDatabase
 
 logger = logging.getLogger(__name__)
 
@@ -29,14 +34,12 @@ def search_lutris_games(query_name: str) -> List[Dict[str, Any]]:
     return _lutris_search(query_name)
 
 
-def load_unmatched_candidates(db_or_path: Optional[Any] = None) -> List[Dict[str, Any]]:
+def load_unmatched_candidates(db: Optional[UserStateDatabase] = None) -> List[Dict[str, Any]]:
     """Loads previously discovered unmatched games catalog."""
     try:
-        from nosteam2steam.user_state import resolve_user_state_db
+        from nosteam2steam.user_state import user_db
 
-        path_to_resolve = db_or_path if db_or_path is not None else UNMATCHED_CANDIDATES_FILE
-        user_db = resolve_user_state_db(path_to_resolve, legacy_json_type="candidates")
-        candidates = user_db.get_unmatched_candidates()
+        candidates = user_db(db).get_unmatched_candidates()
         return [c for c in candidates if os.path.exists(c.get("exe_path", ""))]
     except Exception as e:
         logger.debug(f"Could not load unmatched candidates: {e}")
@@ -119,25 +122,17 @@ def _load_save_manifest_files(game_name: str, exe_name: str) -> Dict[str, Any]:
     return files
 
 
-def _purge_unmatched_candidate(exe_file: str, db_or_path: Optional[Any] = None) -> None:
+def _purge_unmatched_candidate(exe_file: str, db: Optional[UserStateDatabase] = None) -> None:
     try:
-        from nosteam2steam.user_state import resolve_user_state_db
+        from nosteam2steam.user_state import user_db
 
-        path_to_resolve = db_or_path if db_or_path is not None else UNMATCHED_CANDIDATES_FILE
-        user_db = resolve_user_state_db(path_to_resolve, legacy_json_type="candidates")
-        user_db.purge_unmatched_candidate(exe_file)
-
-        p_str = str(path_to_resolve)
-        if p_str.endswith(".json") and Path(p_str).exists():
-            remaining = user_db.get_unmatched_candidates()
-            with atomic_write(Path(p_str), mode="w", encoding="utf-8") as cf:
-                json.dump(remaining, cf, indent=2, ensure_ascii=False)
+        user_db(db).purge_unmatched_candidate(exe_file)
     except Exception as e:
         logger.debug(f"Could not purge unmatched candidate: {e}")
 
 
-def manual_add_game(db_or_path: Optional[Any] = None) -> bool:
-    candidates = load_unmatched_candidates(db_or_path)
+def manual_add_game(db: Optional[UserStateDatabase] = None) -> bool:
+    candidates = load_unmatched_candidates(db)
     exe_file, aborted = _select_candidate_or_browse(candidates)
     if aborted or not exe_file:
         return False
@@ -175,13 +170,12 @@ def manual_add_game(db_or_path: Optional[Any] = None) -> bool:
 
     new_entry = {game_folder: entry_data}
 
-    target_db = db_or_path if db_or_path is not None else DEFAULT_GAMES_INFO_PATH
-    manager = GameDataManager(target_db)
+    manager = GameDataManager(db)
     manager.update_data(new_entry)
     manager.save_data()
     logger.info(f"Successfully recorded manual game entry: {game_name}")
 
-    _purge_unmatched_candidate(exe_file, db_or_path)
+    _purge_unmatched_candidate(exe_file, db)
 
     ui.show_info(
         title=_("Game Registered"),

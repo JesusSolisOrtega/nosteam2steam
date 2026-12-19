@@ -10,7 +10,7 @@ from nosteam2steam.config import (
     USER_STATE_DB_FILE,
 )
 from nosteam2steam.user_state.db import UserStateDatabase
-from nosteam2steam.user_state.factory import get_user_state_db, resolve_user_state_db
+from nosteam2steam.user_state.factory import get_user_state_db, user_db
 from nosteam2steam.user_state.migrations import (
     migrate_by_type,
     migrate_candidates_json,
@@ -34,7 +34,7 @@ _resolve_legacy_file = resolve_legacy_file
 __all__ = [
     "UserStateDatabase",
     "get_user_state_db",
-    "resolve_user_state_db",
+    "user_db",
     "USER_STATE_DB_FILE",
     "DEBUG_EXPORT_JSON",
     "DEFAULT_GAMES_INFO_PATH",

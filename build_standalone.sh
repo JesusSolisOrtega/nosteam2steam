@@ -21,9 +21,10 @@ fi
     --onefile \
     --name "noSteam2Steam.bin" \
     --collect-all "nosteam2steam" \
-    --add-data "assets:assets" \
+    --add-data "$SCRIPT_DIR/assets:assets" \
+    --specpath build \
     --clean \
-    noSteam2Steam.py
+    nosteam2steam_launcher.py
 
 echo ""
 echo "Build successful! Standalone binary is located at:"

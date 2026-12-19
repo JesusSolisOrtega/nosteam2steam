@@ -6,16 +6,15 @@ from pathlib import Path
 from typing import List
 
 from nosteam2steam import ui
-from nosteam2steam.i18n import _
 from nosteam2steam.atomic import atomic_write
 from nosteam2steam.config import (
     ALTERNATIVE_BACKUPS_PATH_FILE,
     DEFAULT_BACKUPS_PATH,
     SCRIPT_DIR,
-    STEAM_USERDATA_DIR,
     SYNC_FOLDERS_FILE,
 )
-from nosteam2steam.steam.environment import get_current_user
+from nosteam2steam.i18n import _
+from nosteam2steam.steam.environment import STEAM_USERDATA_DIR, get_current_user
 
 logger = logging.getLogger(__name__)
 

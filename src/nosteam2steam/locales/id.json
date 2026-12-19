@@ -232,5 +232,14 @@
   "Storage Management": "Manajemen Penyimpanan",
   "Select a storage maintenance task:": "Pilih tugas pemeliharaan penyimpanan:",
   "Settings and System Tools": "Pengaturan dan Alat Sistem",
-  "Select a configuration or maintenance option:": "Pilih opsi konfigurasi atau pemeliharaan:"
+  "Select a configuration or maintenance option:": "Pilih opsi konfigurasi atau pemeliharaan:",
+  "Backup": "Cadangan",
+  "Conflicts left for later: {names}": "Konflik yang ditunda: {names}",
+  "Errors (see log): {names}": "Kesalahan (lihat log): {names}",
+  "Local save": "Simpanan lokal",
+  "New backups created: {count}": "Cadangan baru dibuat: {count}",
+  "Rollback failed. See the log for details.": "Gagal mengembalikan. Lihat log untuk detailnya.",
+  "Skip this game for now (decide later)": "Lewati game ini untuk sekarang (putuskan nanti)",
+  "Synchronized/verified saves: {count}": "Simpanan yang disinkronkan/diverifikasi: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Salinan konflik Syncthing (diabaikan; simpan versi yang benar dan hapus sisanya): {names}"
 }

@@ -23,8 +23,8 @@ To maintain production stability across diverse Linux environments (SteamOS, Arc
 
 ```bash
 # Clone the repository
-git clone https://github.com/JesusSolisOrtega/NoSteam2Steam.git
-cd NoSteam2Steam
+git clone https://github.com/JesusSolisOrtega/nosteam2steam.git
+cd nosteam2steam
 
 # Setup virtual environment
 python3 -m venv .venv

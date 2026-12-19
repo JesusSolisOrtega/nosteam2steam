@@ -232,5 +232,14 @@
   "Storage Management": "Управление хранилищем",
   "Select a storage maintenance task:": "Выберите задачу обслуживания хранилища:",
   "Settings and System Tools": "Настройки и системные инструменты",
-  "Select a configuration or maintenance option:": "Выберите вариант настройки или обслуживания:"
+  "Select a configuration or maintenance option:": "Выберите вариант настройки или обслуживания:",
+  "Backup": "Резервная копия",
+  "Conflicts left for later: {names}": "Неразрешённые конфликты: {names}",
+  "Errors (see log): {names}": "Ошибки (см. журнал): {names}",
+  "Local save": "Локальное сохранение",
+  "New backups created: {count}": "Создано новых резервных копий: {count}",
+  "Rollback failed. See the log for details.": "Не удалось выполнить откат. Подробности в журнале.",
+  "Skip this game for now (decide later)": "Пропустить эту игру сейчас (решить позже)",
+  "Synchronized/verified saves: {count}": "Синхронизировано/проверено сохранений: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Конфликтные копии Syncthing (игнорируются; оставьте нужную версию и удалите остальные): {names}"
 }

@@ -1,51 +1,27 @@
-"""Test suite package for NoSteam2Steam."""
+"""Test suite package for NoSteam2Steam.
 
+Imported before any test module, so the environment is isolated before the
+``nosteam2steam`` package computes its paths:
+
+* HOME and the XDG directories point to a throw-away directory, so tests can never
+  read or write the real ``~/.local/share/noSteam2Steam`` or Steam installation.
+* Dialogs use the headless backend; graphical sessions are hidden.
+"""
+
+import atexit
 import os
-import subprocess
-import sys
-from unittest.mock import MagicMock
+import shutil
+import tempfile
 
-# Strip display variables to isolate test executions from graphical display servers
-os.environ.pop("DISPLAY", None)
-os.environ.pop("WAYLAND_DISPLAY", None)
+_TEST_HOME = tempfile.mkdtemp(prefix="nosteam2steam-tests-")
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
 
-# Provide mock for py7zr if it is not installed in the test runner environment
-if "py7zr" not in sys.modules:
-    try:
-        import py7zr  # noqa: F401
-    except ImportError:
-        mock = MagicMock()
-        mock.SevenZipFile = MagicMock()
-        sys.modules["py7zr"] = mock
+os.environ["HOME"] = _TEST_HOME
+os.environ["XDG_DATA_HOME"] = os.path.join(_TEST_HOME, ".local", "share")
+os.environ["XDG_CONFIG_HOME"] = os.path.join(_TEST_HOME, ".config")
+os.environ["XDG_CACHE_HOME"] = os.path.join(_TEST_HOME, ".cache")
+os.environ["NOSTEAM2STEAM_DIALOG"] = "none"
+for _var in ("STEAM_DIR", "STEAM_HOME", "STEAM_ROOT", "DISPLAY", "WAYLAND_DISPLAY", "NOSTEAM2STEAM_UI_BACKEND"):
+    os.environ.pop(_var, None)
 
-# Intercept subprocess invocations of Zenity to prevent GUI dialogs in test runs
-_orig_run = subprocess.run
-_orig_popen = subprocess.Popen
-
-
-def _safe_run(*args, **kwargs):
-    cmd = args[0] if args else kwargs.get("args", [])
-    if isinstance(cmd, (list, tuple)) and cmd and any(t in str(cmd[0]) for t in ("zenity", "kdialog")):
-        mock_res = MagicMock()
-        mock_res.returncode = 0
-        mock_res.stdout = ""
-        mock_res.stderr = ""
-        return mock_res
-    return _orig_run(*args, **kwargs)
-
-
-def _safe_popen(*args, **kwargs):
-    cmd = args[0] if args else kwargs.get("args", [])
-    if isinstance(cmd, (list, tuple)) and cmd and any(t in str(cmd[0]) for t in ("zenity", "kdialog")):
-        mock_proc = MagicMock()
-        mock_proc.poll.return_value = None
-        mock_proc.stdin = MagicMock()
-        mock_proc.terminate.return_value = None
-        mock_proc.wait.return_value = 0
-        return mock_proc
-    return _orig_popen(*args, **kwargs)
-
-
-setattr(subprocess, "run", _safe_run)
-setattr(subprocess, "Popen", _safe_popen)
-
+TEST_HOME = _TEST_HOME

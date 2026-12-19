@@ -7,10 +7,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV_DIR="$SCRIPT_DIR/.venv"
 
 if [ -f "$VENV_DIR/bin/python" ]; then
-    exec "$VENV_DIR/bin/python" "$SCRIPT_DIR/noSteam2Steam.py" "$@"
+    exec "$VENV_DIR/bin/python" "$SCRIPT_DIR/nosteam2steam_launcher.py" "$@"
 elif [ -f "$SCRIPT_DIR/venv/bin/python" ]; then
-    exec "$SCRIPT_DIR/venv/bin/python" "$SCRIPT_DIR/noSteam2Steam.py" "$@"
+    exec "$SCRIPT_DIR/venv/bin/python" "$SCRIPT_DIR/nosteam2steam_launcher.py" "$@"
 else
-    exec python3 "$SCRIPT_DIR/noSteam2Steam.py" "$@"
+    exec python3 "$SCRIPT_DIR/nosteam2steam_launcher.py" "$@"
 fi
 

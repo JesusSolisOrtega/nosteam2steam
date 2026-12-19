@@ -200,10 +200,16 @@ class SaveSpec:
         return True
 
     def local_path_for(self, rel: str) -> Path:
-        """Destination of an archive entry on this device."""
+        """Destination of an archive entry on this device.
+
+        Raises ``ValueError`` for names that would leave the save folder (``..``).
+        """
+        name = normalize_member_name(rel)
+        if ".." in name.split("/"):
+            raise ValueError(f"Archive member outside the save folder: {rel!r}")
         if self.kind == KIND_FILE:
-            return self.base / (self.target_name or normalize_member_name(rel))
-        return self.base.joinpath(*normalize_member_name(rel).split("/"))
+            return self.base / (self.target_name or name)
+        return self.base.joinpath(*name.split("/"))
 
     def resolve_local(self) -> List[SaveFile]:
         """Lists the local files that make up this save, sorted by relative path."""

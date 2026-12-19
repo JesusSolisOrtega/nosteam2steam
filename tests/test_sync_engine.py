@@ -685,6 +685,25 @@ class TestDifferentialRestore(TempDirTestCase):
         self.assertIsNone(result.snapshot_path)
         self.assertEqual(self.snapshots(), [])
 
+    def test_partial_snapshot_fails_rather_than_leave_a_file_out(self):
+        from nosteam2steam.backup.snapshots import create_snapshot
+
+        write(self.local / "slot.sav", b"x")
+        self.assertIsNone(create_snapshot(self.spec(), "Game", only={"slot.sav", "not_in_set.sav"}))
+        self.assertEqual(self.snapshots(), [])
+
+    def test_paths_outside_the_save_folder_are_refused(self):
+        outside = self.tmp / "outside.txt"
+        write(outside, b"not a save")
+        write(self.local / "slot.sav", b"x")
+        self.build()
+        with self.assertRaises(ValueError):
+            self.spec().local_path_for("../outside.txt")
+        rel_to_outside = "/".join([".."] * len(self.local.relative_to(self.tmp).parts)) + "/outside.txt"
+        result = restore_archive(self.archive, self.spec(), take_snapshot=False, remove=[rel_to_outside])
+        self.assertFalse(result.success)
+        self.assertEqual(outside.read_bytes(), b"not a save")
+
     def test_restore_that_only_adds_files_needs_no_snapshot(self):
         write(self.local / "slot.sav", b"same")
         write(self.local / "extra.sav", b"new on the other device")

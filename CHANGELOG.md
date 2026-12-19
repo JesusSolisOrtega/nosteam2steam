@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Games with the same folder name in two sync folders overwrote each other.**
 - **Data cleared by the user came back:** legacy JSON files were re-imported whenever a table was empty; the import now runs once per database.
 - **Offline start-up recursed forever** when the manifests could not be downloaded.
+- Archive members or snapshot entries with `..` are refused instead of being resolved outside the save folder, and a partial snapshot that cannot hold every file it should protect aborts the restore.
 - Dialog texts containing `<`, `>` or `&` (game names, paths) broke Zenity markup; KDialog checklists split labels with spaces.
 - The `noSteam2Steam` data folder was not ignored by the game scanner (case mismatch).
 - A race in parallel archive extraction could mix up files from archives with several 7z blocks.

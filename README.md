@@ -36,7 +36,7 @@
   - Windows registry save support (`<winRegistry>`) via extraction and merge of Proton prefix `user.reg` and `system.reg` hives.
   - Honors GBM `FolderSave`, `FileType` and `ExcludeList` and keeps subfolders, so archives stay compatible with Game Backup Monitor.
   - Archives are never modified in place: each update is written to a temporary file, verified (CRC + content hash) and only then replaces the backup. The previous version is kept as `.7z.bak`, and temporary files are written outside the backups folder so Syncthing never sees half-written archives.
-  - Restores decompress into a staging area first and take a snapshot of the local save, so a damaged backup or a wrong choice never destroys local progress.
+  - Restores decompress into a staging area first, write only the files that differ and snapshot every local file they overwrite or delete, so a damaged backup or a wrong choice never destroys local progress. Archive members that would land outside the save folder are refused.
 - **Unified SQLite State Engine:** High-performance ACID storage with Write-Ahead Logging (WAL) and schema migrations (`user_state.sqlite3`), centralizing game definitions, shortcut mappings, save inventories, unmatched candidate queues, and synchronization logs with automatic migration from legacy JSON.
 - **Storage Metrics & Abandoned Proton Prefix Reclamation:** Audits disk consumption across backup folders and Proton prefixes; safely cleans orphan `compatdata` prefixes with comprehensive multi-account, native Steam, and shortcut protections.
 - **Cryptographically Verified Snapshot Purge:** Validates primary `.7z` CRC32 checksums before allowing deletion of redundant `.bak` snapshots, freeing storage safely.

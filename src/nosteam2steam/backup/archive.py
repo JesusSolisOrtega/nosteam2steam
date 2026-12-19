@@ -565,6 +565,11 @@ def build_archive(
     if only is not None:
         wanted = set(only)
         files = [f for f in files if f.rel in wanted]
+        missing = wanted - {f.rel for f in files}
+        if missing:
+            # A partial snapshot that silently left a file out would let a restore
+            # overwrite it unprotected.
+            raise OSError(f"{len(missing)} requested file(s) are not part of the save set: {sorted(missing)[:3]}")
     registry_text = spec.export_registry() if spec.is_registry else None
     if not files and not registry_text:
         raise NothingToArchiveError(f"No save files found in {spec.base}")

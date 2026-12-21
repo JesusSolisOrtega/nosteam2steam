@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Development
 - Tests run against an isolated `HOME`, without network access or real dialogs (≈4 s instead of ≈33 s), and cover the archive round trip, damaged archives, legacy records, the sync decision table, shortcut pruning, Proton names and catalog completeness.
-- CI workflow on every push and pull request (Python 3.10–3.12: ruff, mypy, pyright, pytest); releases build on Ubuntu 22.04 for wider glibc compatibility.
+- CI workflow on pushes to `main` and on pull requests (Python 3.10–3.12: ruff, mypy, pyright, pytest); releases build on Ubuntu 22.04 for wider glibc compatibility.
 - Ruff now also enforces `flake8-bugbear` and import sorting.
 
 ---

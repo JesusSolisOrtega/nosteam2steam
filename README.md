@@ -242,6 +242,7 @@ NoSteam2Steam is built adhering to strict software engineering standards, strong
 ## Technical Documentation & Contributing
 
 - For in-depth technical documentation covering filesystem pruning algorithms, Steam AppID mathematical calculations, and Proton prefix conversion mechanics, see the [Technical Architecture Specification](docs/architecture.md).
+- How backups interoperate with Game Backup Monitor and how Ludusavi save paths map into Proton prefixes, as established from both tools' sources and data: [GBM and Ludusavi Compatibility Notes](docs/gbm-compatibility.md).
 - For coding conventions, static analysis guidelines, and test execution standards, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---

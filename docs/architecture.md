@@ -158,6 +158,8 @@ Before executing deep manifest or catalog searches, the platform resolver perfor
 - **Steam AppID File:** Direct check for `steam_appid.txt`. If present, the numerical AppID is mapped to existing Steam catalog data.
 - **Auxiliary Manifests:** Files such as `.ini`, `.cfg`, and `.json` are evaluated up to a bounded maximum depth ($D \le 2$).
 
+A store ID found on disk is not always in the catalog: IDs the catalog does not have (a Space Haven copy carries `3928990`, while the catalog knows the game as `979110`), games newer than the manifest, and the placeholder `480`. App ID `480` is Valve's *Spacewar* test app, a common placeholder in test builds and Steam emulator setups; it is in the catalog, so looking it up would name every such game "Spacewar". `PlatformResolver` therefore skips `PLACEHOLDER_STEAM_APPIDS` and, when the ID lookup fails, looks the game up by the title from the platform file and by the folder name (raw, then cleaned of release tags, §2.10). A match by name takes the catalog's store IDs and attaches its save paths and GBM configuration. Without this fallback such games were identified without them; backups still found the save paths by name, but only when the game's name was a catalog title.
+
 ### 2.4 Stem Disambiguation for Generic Binary Names
 
 Certain executable files share common generic binary names across distinct titles (e.g., `Game.exe`, `Launcher.exe`, `Main.exe`, `start.exe`). Matching such binaries strictly by filename against global databases (such as PCGamingWiki or Lutris catalogs) results in false positive collisions.
@@ -170,19 +172,31 @@ if stem.lower() in GENERIC_EXECUTABLE_STEMS:
         # Reject candidate to avoid false-positive catalog misidentification
         continue
 ```
-This guarantees that an executable named `Game.exe` inside a directory `/Games/Hades/` is not falsely classified as an unrelated historical title whose primary binary was also cataloged as `Game.exe`.
+This guarantees that an executable named `Game.exe` inside a directory `/Games/Hades/` is not falsely classified as an unrelated historical title whose primary binary was also cataloged as `Game.exe`. `java` and `javaw` are generic stems as well: 31 catalog games launch a bundled `jre*/bin/javaw.exe`, so that executable only identifies a game whose title fits the folder name.
+
+`simple_match_score` (`heuristics.py`) compares normalized titles (lowercase, punctuation and separators collapsed to single spaces):
+
+| Relation | Score | Example |
+| :--- | :---: | :--- |
+| Same title | 100 | `Space Haven` / `space haven` |
+| Same title, different spacing | 95 | `DeadCells` / `Dead Cells` |
+| One title inside the other, on whole words | $60 + 30 \cdot \frac{\lvert short \rvert}{\lvert long \rvert}$ | `Hades` / `Hades II` → 78; `Deep` / `Menace from the Deep` → 66 |
+| Otherwise, shared words | $80 \cdot \frac{\lvert common \rvert}{\max(\lvert words \rvert)}$ | `Menace from the Deep` / `7th Deep` → 20 |
+
+Containment never counts inside a word (`Hades` does not match `Shades`). A fuzzy catalog match needs `FUZZY_ACCEPT_SCORE` (70), so a single shared word is never enough on its own.
 
 ### 2.5 Binary Selection and Architecture Ranking
 
-When multiple candidate executables exist within a game directory, the ranking algorithm selects the optimal target based on binary architecture and graphics API markers:
-$$\text{Rank}(E) = w_{\text{arch}} + w_{\text{api}} - w_{\text{demote}}$$
-- **Architecture Weight ($w_{\text{arch}}$):** Prioritizes 64-bit targets (`x64`, `64`, `win64`, `x86_64`) over 32-bit targets (`x86`, `win32`, `32`).
-- **Graphics API Weight ($w_{\text{api}}$):** Prioritizes explicit Vulkan targets (`vk`, `vulkan`) over standard DirectX targets.
-- **Demotion Penalty ($w_{\text{demote}}$):** Penalizes secondary tools (`crashreport`, `unins000`, `helper`, `setup`, `config`).
+Executables treated as non-games are discarded before any matching (`is_ignored_executable`): the exact names in `config.IGNORED_FILES` (redistributables, tools, Java helpers, and generic names such as `launcher` or `updater`) and the installer patterns of `is_installer_executable`: uninstallers (`unins<digits>`, `uninstall`), installers (`setup`, GOG offline installers `setup_<slug>_<version>_(<id>).exe`, `dxwebsetup`), redistributables (`*redist*`, `dotnetfx*`) and engine crash reporters (`UnityCrashHandler64`, `CrashReportClient`, `crashpad_handler`). A folder that only holds an installer is not a game. Only the installer patterns are certain: `IGNORED_FILES` also holds names that are the real entry point of some games, so the unmatched-candidate list (§2.6) uses the patterns alone.
+
+The executable is then chosen in one of two ways:
+
+1. **From a catalog launch path** (`paths.select_best_path`): the launch paths of the matched entry are ranked by OS and bitness conditions (`sort_launch_paths`), architecture variants of the file name are generated (`x64`/`x86`/`win64`/`win32`/`x64vk`/`x86vk`), and among the variants present on disk the one matching the host bitness wins, preferring Vulkan builds when Vulkan is available. `vulkaninfo` is only run when a Vulkan variant is among the candidates, and its answer is cached for the process.
+2. **By name** (`heuristics.rank_executables`), when there is no usable launch path: the cleaned executable name (launcher and architecture affixes removed, `CamelCase` split) is scored against the game title with `simple_match_score`; ties go to the shallower path, then to non-generic names, then alphabetically, so the choice is stable. A GOG `goggame-*.info` primary play task is used directly when present.
 
 ### 2.6 Unmatched Candidate Cataloging and Guided Manual Registration
 
-When a game directory is traversed but fails to achieve an automated catalog match, `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, filtering out setup, uninstaller, and engine crash handlers.
+A folder whose executables match no catalog entry is still registered as a game under its folder name, with the executable ranked best against that name and no save paths (§2.7, step 6). The unmatched catalog only receives folders the cascade could not resolve at all: `nosteam2steam.identification.matcher.GameMatcher` then inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides).
 
 Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3` (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
 ```json
@@ -204,17 +218,47 @@ The manual addition assistant (`nosteam2steam.identification.manual_adder.manual
 
 To eliminate redundant directory walks and fragmented execution phases, `nosteam2steam.identification.matcher.GameMatcher` executes a unified single-pass folder resolution pipeline:
 
-1. **Install Directory Matching (Level 0):** Immediate evaluation of root folder and shallow subdirectories against `ludusavi_install_dirs` via `process_root_folder`.
+1. **Install Directory Matching (Level 0):** Immediate evaluation of root folder and shallow subdirectories ($D \le 3$) against `ludusavi_install_dirs` via `process_root_folder`; the matched entry's launch paths select the executable (§2.5).
 2. **Explicit Manifest Fast-Probe ($O(1)$):** Immediate root inspection for `goggame-*.info` or `steam_appid.txt`. If present, resolution terminates conclusively without recursive directory traversal.
-3. **Platform Authoritative Resolution (100% Confidence):** Scans the memoized item list for explicit platform configurations (Steam, GOG, emulator metadata).
-4. **Batch Relational Manifest Resolution:** Candidate executables are evaluated via vectorized relational queries against `manifest.sqlite3` (`get_by_exes`, `get_xml_game_names`, and `get_fuzzy_matches_by_tokens`), executing single batch SQL queries rather than sequential per-binary round-trips.
-5. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved against manifest tables extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
+3. **Platform Authoritative Resolution:** Scans the memoized item list for explicit platform configurations (Steam, GOG, emulator metadata), with the name fallback of §2.3.
+4. **Catalog Executable Resolution:** Candidate executables are looked up in `manifest.sqlite3` in batch: GBM process names (`get_xml_game_names`), Ludusavi executable names (`get_by_exes`) and launch paths (§2.9), then the bundled Java runtime.
+5. **Title Resolution:** an exact catalog title equal to the folder name (raw or cleaned of release tags), then fuzzy matching: words of the folder and executable names fetch candidates (`get_fuzzy_matches_by_tokens`, ranked by shared words), and each candidate is scored against the *whole* titles (§2.4).
+6. **Unknown Game:** with executables but no catalog match, the folder is registered under its own name with the best-ranked executable and no save paths.
+7. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
 
 ### 2.8 Lutris Provider Early-Exit Optimization
 
 In `nosteam2steam.identification.lutris.LutrisDataEnhancer`, query execution incorporates high-confidence early termination:
 - **Canonical Slug Match:** When a title provides a known `lutris_id`, querying `query_lutris_game_by_slug` returns the exact Lutris entry directly, immediately bypassing subsequent HTTP requests for Steam ID, GOG ID, or title searches.
 - **Provider ID Verification:** Resolving Steam or GOG identifiers via `_search_provider_candidates` verifies matching service slugs directly, aborting broad fuzzy search queries when an exact match is confirmed.
+
+### 2.9 Ludusavi Catalog Lookups
+
+`manifest.sqlite3` is compiled from the Ludusavi manifest and the official GBM list (`manifest_compiler.py`). The tables that drive identification:
+
+- **`ludusavi_launch_paths`:** `launch:` keys with `<base>/` removed, lowercased. They are relative to the install folder, and 8529 of 63467 are nested (`bin/win64/game.exe`). The install folder can be any ancestor of the executable below the library folder (`Emberward.v1.0/Emberward.v1.0/Emberward.exe`), so `CandidateResolver._get_by_launch_path` tries every suffix of two or more components of the executable's path, longest first. The bare file name is left to `ludusavi_executables`.
+- **`ludusavi_install_dirs`:** `installDir` values, the folder a store installs into; compared with folder names in step 1 of the cascade.
+- **`ludusavi_names`:** titles and aliases, lowercased, for exact lookups.
+- **`ludusavi_fuzzy`:** title words longer than two characters. Retrieval groups by game and orders by the number of distinct shared words before applying the limit. Common words would otherwise fill the limit with arbitrary games: `the` alone appears in 7630 titles.
+
+Executable paths are kept with their real casing, because they are launched on case-sensitive file systems; only lookup keys are lowercased. Save path placeholders and their Proton locations are listed in [`gbm-compatibility.md`](gbm-compatibility.md#5-ludusavi-paths-under-proton).
+
+### 2.10 Findings from Real Game Libraries
+
+Running the cascade on a real library (folders from stores, GOG installers and downloaded copies) surfaced these cases, all covered by `tests/test_identification.py`:
+
+| Folder | Problem | Behavior now |
+| :--- | :--- | :--- |
+| `Menace from the Deep` | the word `deep` alone matched *7th Deep* | unknown game under its own name |
+| `Space Haven` | app ID `3928990` not in the catalog: identified without save paths, GBM config or catalog ID (backups found the paths later by name) | found by title |
+| `Baten Kaitos I & II HD Remaster` | folder-name words never used to find candidates: no catalog match | exact title match |
+| `Emberward.v1.0` | release tag in the folder name; executable path lowercased (did not exist on disk, so no shortcut) | release tags removed; real casing kept |
+| `Iratus Lord of the Dead GOG` (installer only) | GOG installer `setup_…_(47982).exe` registered as the game | not a game |
+| any folder with `steam_appid.txt` = `480` | would be named *Spacewar* | placeholder ignored, found by name |
+
+Release tags removed from folder names before title lookups (`clean_folder_name`): version tokens (`v1.0`, `v1.01.03`, `build123`), a parenthesized year (`(2017)`), and scene or store suffixes (`GOG`, `SteamRIP.com`, `Repack`, `Portable`, `FitGirl`, `DODI`, `ElAmigos`, `MULTI`, `PROPER`, `Goldberg`).
+
+Measured cost: identifying a library of about twenty folders takes under one second with a warm file system cache (cold MicroSD cards are slower, §2.1). A Java game with a bundled runtime holds about 6900 files; tree pruning (§2.2) and the shared `DirectoryCache` keep it to a single directory walk.
 
 ---
 
@@ -264,7 +308,7 @@ During shortcut generation in `nosteam2steam.steam.shortcuts.add_games_to_shortc
 
 ### 4.1 GBM Archive Specification
 
-Archives follow Game Backup Monitor (GBM) so that they can be shared in both directions: NoSteam2Steam restores archives made by GBM on Windows, and GBM users can import the archives NoSteam2Steam writes (*Tools → Import → Backup Files*).
+Archives follow Game Backup Monitor (GBM) so that they can be shared in both directions: NoSteam2Steam restores archives made by GBM on Windows, and GBM users can import the archives NoSteam2Steam writes (*Tools → Import → Backup Files*). The GBM behavior this section relies on, with references to GBM's source, is documented in [`gbm-compatibility.md`](gbm-compatibility.md).
 
 - **Archive format:** a solid `.7z` (LZMA2) whose members are the save files relative to the save folder, as GBM stores them, plus the manifest `_gbm_backup_metadata.xml` (stored first so it can be read without decompressing the save).
 - **Manifest:** the XML GBM serializes from its `BackupMetadata` class: `GBM_Backup/@AppVer`, `BackupData` (`ManifestID`, `DateUpdated` as Unix seconds, `UpdatedBy`, `IsDifferentialParent`, `DifferentialParent`) and `GameData` (the game configuration: `ID`, `Name`, `ProcessName`, `Parameter`, `Path`, `FolderSave`, `AppendTimeStamp`, `BackupLimit`, `FileType`, `ExcludeList`, `MonitorOnly`, `Comments`, `IsRegEx`, `RecurseSubFolders`, `OS`, `UseWindowTitle`, `Differential`, `DiffInterval`, `Tags`, `ConfigLinks`). GBM reads it with .NET `XmlSerializer`, so booleans are `true`/`false` and numbers are never empty.
@@ -288,13 +332,19 @@ Path conversions map environment variables to filesystem targets:
 | `<winAppData>` | `users/steamuser/AppData/Roaming` |
 | `<winLocalAppData>` | `users/steamuser/AppData/Local` |
 | `<winDocuments>` | `users/steamuser/Documents` |
-| `<winSavedGames>` | `users/steamuser/Saved Games` |
+| `<winLocalAppDataLow>` | `users/steamuser/AppData/LocalLow` |
+| `<winPublic>` | `users/Public` |
+| `<winProgramData>` | `ProgramData` |
+| `<winDir>` | `windows` |
+| `<osUserName>` | `steamuser` |
+| `C:/…` | `drive_c/…` (a path with a drive letter is Windows-only) |
 | `<root>` | Base Steam directory (parent of `userdata` and `steamapps`) |
-| `<xdgDataHome>` | `$XDG_DATA_HOME` or `~/.local/share` (Linux native saves) |
-| `<xdgConfigHome>` | `$XDG_CONFIG_HOME` or `~/.config` (Linux native configs) |
-| `<xdgStateHome>` | `$XDG_STATE_HOME` or `~/.local/state` |
+| `<xdgData>` | `$XDG_DATA_HOME` or `~/.local/share` (Linux native saves) |
+| `<xdgConfig>` | `$XDG_CONFIG_HOME` or `~/.config` (Linux native configs) |
 
-GBM paths follow GBM's own rules: `%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%` and `C:` resolve inside the Proton prefix, and a path without a variable or drive (`save`, `..\save`, or empty) is relative to the folder of the game's executable, as GBM resolves it from the running process. A path that cannot be made absolute (a relative path or `<base>` without a known executable, a variable without a prefix) raises `ValueError` and the game is reported as failed: a relative result would point into the current working directory.
+`<xdgDataHome>`, `<xdgConfigHome>` and `<xdgStateHome>` are accepted as older aliases.
+
+GBM paths follow GBM's own rules: `%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%` (`drive_c/ProgramData`) and `C:` resolve inside the Proton prefix, and a path without a variable or drive (`save`, `..\save`, or empty) is relative to the folder of the game's executable, as GBM resolves it from the running process. A path that cannot be made absolute (a relative path or `<base>` without a known executable, a variable without a prefix) raises `ValueError` and the game is reported as failed: a relative result would point into the current working directory.
 
 #### Case-Insensitive Traversal on ext4
 Windows file systems (NTFS) are case-preserving and case-insensitive, whereas Linux native file systems (*ext4*) are case-sensitive. A game expecting `Documents/My Games/Save.dat` will fail to locate existing saves if a directory was generated as `documents/my games/save.dat`.

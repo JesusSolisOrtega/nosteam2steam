@@ -344,10 +344,14 @@ class ManifestRepository:
     def get_fuzzy_matches_by_tokens(self, tokens: List[str], limit: int = 100) -> List[Dict[str, Any]]:
         if self.sqlite_db is not None:
             return self.sqlite_db.get_fuzzy_matches_by_tokens(tokens, limit=limit)
-        results = []
-        for t in tokens:
-            results.extend(self.by_name_fuzzy.get(t.lower(), []))
-        return results
+        hits: Dict[int, int] = {}
+        entries: Dict[int, Dict[str, Any]] = {}
+        for t in {t.lower() for t in tokens if t}:
+            for entry in self.by_name_fuzzy.get(t, []):
+                hits[id(entry)] = hits.get(id(entry), 0) + 1
+                entries[id(entry)] = entry
+        ranked = sorted(entries, key=lambda k: -hits[k])
+        return [entries[k] for k in ranked[:limit]]
 
     @property
     def _views(self) -> Dict[str, Any]:

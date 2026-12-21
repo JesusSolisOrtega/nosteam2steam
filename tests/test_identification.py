@@ -397,6 +397,8 @@ class TestIdentificationComponents(unittest.TestCase):
             # Fuzzy match
             fuzzy_matches = repo.get_fuzzy_matches("hades")
             self.assertGreaterEqual(len(fuzzy_matches), 1)
+            ranked = repo.get_fuzzy_matches_by_tokens(["dead", "cells", "hades"], limit=1)
+            self.assertEqual([r["game_name"] for r in ranked], ["Dead Cells"])
 
             # Mapping interface for install dirs
             self.assertIn("hades", repo.by_install_dir)
@@ -598,3 +600,183 @@ class TestRobustnessRegressions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _catalog_repo() -> ManifestRepository:
+    """A small catalogue with the shapes that broke identification on real folders."""
+    games = [
+        {"game_name": "7th Deep", "steam_id": "111", "files": {"<home>/7th": {}}},
+        {"game_name": "Space Haven", "steam_id": "979110", "files": {"<base>/savegames": {}},
+         "gbm_config": {"process_name": "spacehaven", "windows_path": "savegames"}},
+        {"game_name": "Spacewar", "steam_id": "480", "files": {}},
+        {"game_name": "Emberward", "steam_id": "222", "files": {"<winLocalAppData>/Emberward": {}}},
+        {"game_name": "Iratus: Lord of the Dead", "gog_id": "1207664893", "files": {"<home>/iratus": {}},
+         "gbm_config": {"process_name": "Iratus"}},
+        {"game_name": "Hero Quest", "steam_id": "333", "files": {"<home>/hq": {}}},
+    ]
+    for g in games:
+        g.setdefault("steam_id", "")
+        g.setdefault("gog_id", "")
+        g.setdefault("lutris_id", "")
+    return ManifestRepository(preloaded={
+        "xml": {},
+        "yaml": {
+            "_metadata": games,
+            "by_exe": {},
+            "by_path": {"binaries/win64/hq.exe": 5},
+            "by_install_dir": {},
+            "by_steam_id": {"111": 0, "979110": 1, "480": 2, "222": 3, "333": 5},
+            "by_gog_id": {"1207664893": 4},
+            "by_name": {"7th deep": 0, "space haven": 1, "spacewar": 2, "emberward": 3,
+                        "iratus: lord of the dead": 4, "hero quest": 5},
+            "by_name_fuzzy": {"7th": [0], "deep": [0], "space": [1, 2], "haven": [1], "spacewar": [2],
+                              "emberward": [3], "iratus": [4], "lord": [4], "dead": [4],
+                              "hero": [5], "quest": [5]},
+        },
+    })
+
+
+def _touch(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"MZ")
+    return path
+
+
+class TestTitleHeuristics(unittest.TestCase):
+    def test_one_shared_word_is_not_a_match(self):
+        from nosteam2steam.identification.candidates import FUZZY_ACCEPT_SCORE
+        from nosteam2steam.identification.heuristics import simple_match_score
+
+        self.assertLess(simple_match_score("Menace from the Deep", "7th Deep"), FUZZY_ACCEPT_SCORE)
+        self.assertLess(simple_match_score("deep", "Menace from the Deep"), FUZZY_ACCEPT_SCORE)
+        self.assertEqual(simple_match_score("Space Haven", "space haven"), 100)
+        self.assertEqual(simple_match_score("DeadCells", "Dead Cells"), 95)
+        self.assertGreaterEqual(simple_match_score("Battle Brothers 2017", "Battle Brothers"), FUZZY_ACCEPT_SCORE)
+        # Containment counts on whole words only.
+        self.assertLess(simple_match_score("Hades", "Shades of Doom"), 50)
+
+    def test_installers_and_crash_handlers_are_never_the_game(self):
+        from nosteam2steam.identification.heuristics import is_ignored_executable, is_installer_executable
+
+        for stem in ("unins000", "unins042", "setup_iratus_lord_of_the_dead_181.13.00_(64bit)_(47982)",
+                     "UnityCrashHandler64", "CrashReportClient", "crash_reporter", "VC_redist.x64",
+                     "setup", "Uninstall", "dxwebsetup", "UE4PrereqSetup_x64", "dotnetfx35"):
+            self.assertTrue(is_ignored_executable(stem), stem)
+            self.assertTrue(is_installer_executable(f"/games/x/{stem}.exe"), stem)
+        for stem in ("CrashBandicoot", "Setupper", "Iratus", "spacehaven"):
+            self.assertFalse(is_ignored_executable(stem), stem)
+        # Generic names are skipped while identifying, but some games really launch
+        # through them: they are not installers, so the user can still pick them.
+        self.assertTrue(is_ignored_executable("Launcher"))
+        self.assertFalse(is_installer_executable("/games/x/Launcher.exe"))
+
+    def test_folder_release_noise_is_dropped(self):
+        from nosteam2steam.identification.heuristics import clean_folder_name
+
+        self.assertEqual(clean_folder_name("Emberward.v1.0"), "emberward")
+        self.assertEqual(clean_folder_name("Queens.Domain.v1.01.03"), "queens domain")
+        self.assertEqual(clean_folder_name("Slotbound-SteamRIP.com"), "slotbound")
+        self.assertEqual(clean_folder_name("Iratus Lord of the Dead GOG"), "iratus lord of the dead")
+        self.assertEqual(clean_folder_name("Battle Brothers (2017)"), "battle brothers")
+
+    def test_executable_ranking_prefers_the_title_then_the_shallowest(self):
+        from nosteam2steam.identification.heuristics import rank_executables
+
+        ranked = rank_executables(
+            ["/g/Space Haven/jre/bin/java.exe", "/g/Space Haven/spacehaven.exe", "/g/Space Haven/x/spacehaven.exe"],
+            "Space Haven",
+        )
+        self.assertEqual(ranked[0], "/g/Space Haven/spacehaven.exe")
+
+
+class TestIdentificationRegressions(unittest.TestCase):
+    """Cases found running identification on a real game library."""
+
+    def setUp(self):
+        self.repo = _catalog_repo()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sync = Path(self.tmp.name) / "Games"
+        self.sync.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _resolve(self, folder: str):
+        return CandidateResolver(repository=self.repo, sync_folder=str(self.sync)).resolve(
+            folder, str(self.sync / folder)
+        )
+
+    def test_single_shared_word_does_not_pick_another_game(self):
+        _touch(self.sync / "Menace from the Deep" / "Menace from the Deep.exe")
+        _touch(self.sync / "Menace from the Deep" / "UnityCrashHandler64.exe")
+        match = self._resolve("Menace from the Deep")
+        assert match is not None
+        self.assertEqual(match["game_name"], "Menace from the Deep")
+        self.assertEqual(match["files"], {})
+        self.assertTrue(match["exe_path"].endswith("Menace from the Deep.exe"))
+
+    def test_folder_with_release_tag_matches_and_keeps_real_casing(self):
+        exe = _touch(self.sync / "Emberward.v1.0" / "Emberward.v1.0" / "Emberward.exe")
+        match = self._resolve("Emberward.v1.0")
+        assert match is not None
+        self.assertEqual(match["game_name"], "Emberward")
+        self.assertEqual(match["exe_path"], str(exe))
+        self.assertTrue(os.path.exists(match["exe_path"]))
+
+    def test_nested_launch_path_is_looked_up_relative_to_the_install_folder(self):
+        exe = _touch(self.sync / "Release Folder" / "Binaries" / "Win64" / "HQ.exe")
+        match = self._resolve("Release Folder")
+        assert match is not None
+        self.assertEqual(match["game_name"], "Hero Quest")
+        self.assertEqual(match["exe_path"], str(exe))
+
+    def test_bundled_java_runtime_does_not_name_the_game(self):
+        meta = [{"game_name": "8BitMMO", "steam_id": "1", "gog_id": "", "lutris_id": "", "files": {}}]
+        repo = ManifestRepository(preloaded={"xml": {}, "yaml": {
+            "_metadata": meta, "by_exe": {"javaw.exe": 0}, "by_path": {}, "by_install_dir": {},
+            "by_steam_id": {}, "by_gog_id": {}, "by_name": {}, "by_name_fuzzy": {},
+        }})
+        resolver = CandidateResolver(repository=repo, sync_folder=str(self.sync))
+        for folder in ("Some Java Game", "8BitMMO"):
+            _touch(self.sync / folder / "jre" / "bin" / "javaw.exe")
+            _touch(self.sync / folder / (folder.replace(" ", "") + ".exe"))
+        other = resolver.resolve("Some Java Game", str(self.sync / "Some Java Game"))
+        self.assertNotEqual((other or {}).get("game_name"), "8BitMMO")
+        own = resolver.resolve("8BitMMO", str(self.sync / "8BitMMO"))
+        self.assertEqual((own or {}).get("game_name"), "8BitMMO")
+
+    def test_launcher_only_folder_is_offered_for_manual_addition(self):
+        folder = self.sync / "Obscure Game"
+        exe = _touch(folder / "Launcher.exe")
+        matcher = GameMatcher(sync_folder=str(self.sync), indexes=self.repo)
+        _, match, candidate = matcher._resolve_single_folder(folder.name, str(folder))
+        self.assertIsNone(match)
+        assert candidate is not None
+        self.assertEqual(candidate["all_exes"], [str(exe)])
+
+    def test_installer_only_folder_is_not_a_game(self):
+        folder = self.sync / "Iratus Lord of the Dead GOG"
+        _touch(folder / "setup_iratus_lord_of_the_dead_181.13.00_(64bit)_(47982).exe")
+        (folder / "setup_iratus_lord_of_the_dead_181.13.00_(64bit)_(47982)-1.bin").write_bytes(b"x")
+        matcher = GameMatcher(sync_folder=str(self.sync), indexes=self.repo)
+        folder_name, match, candidate = matcher._resolve_single_folder(folder.name, str(folder))
+        self.assertIsNone(match)
+        self.assertIsNone(candidate)
+
+    def test_fuzzy_candidates_sharing_more_words_come_first(self):
+        results = self.repo.get_fuzzy_matches_by_tokens(["space", "haven"], limit=1)
+        self.assertEqual([r["game_name"] for r in results], ["Space Haven"])
+
+
+class TestLaunchPathSelection(unittest.TestCase):
+    def test_vulkan_is_only_probed_for_vulkan_variants(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification import paths
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            x64 = _touch(Path(tmp_dir) / "game_x64.exe")
+            _touch(Path(tmp_dir) / "game_x86.exe")
+            with patch.object(paths, "supports_vulkan", side_effect=AssertionError("vulkaninfo was run")), \
+                    patch.object(paths, "is_64bit_system", return_value=True):
+                self.assertEqual(paths.select_best_path("game_x86.exe", tmp_dir), str(x64))

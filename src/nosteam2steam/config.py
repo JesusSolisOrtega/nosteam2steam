@@ -313,6 +313,9 @@ GENERIC_EXECUTABLE_STEMS = {
     "shipping",
     "wrapper",
     "default",
+    # A bundled Java runtime: dozens of catalogue games launch jre/bin/javaw.exe.
+    "java",
+    "javaw",
 }
 
 HEROIC_PATHS = [

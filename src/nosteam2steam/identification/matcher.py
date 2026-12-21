@@ -15,6 +15,7 @@ from nosteam2steam.config import (
 )
 from nosteam2steam.identification.candidates import CandidateResolver
 from nosteam2steam.identification.data_manager import GameDataManager
+from nosteam2steam.identification.heuristics import is_installer_executable
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.platform import PlatformResolver
 from nosteam2steam.identification.scanner import (
@@ -160,10 +161,7 @@ class GameMatcher:
             if item.get("type") == "file"
             and item.get("depth", 0) <= 3
             and item["path"].lower().endswith(".exe")
-            and not any(
-                p in os.path.basename(item["path"]).lower()
-                for p in ["unins", "setup", "crash", "unitycrash", "redist"]
-            )
+            and not is_installer_executable(item["path"])
         ]
         if not exes:
             return None

@@ -215,20 +215,29 @@ class ManifestDatabase:
         return [_format_manifest_entry(r) for r in rows]
 
     def get_fuzzy_matches_by_tokens(self, tokens: List[str], limit: int = 100) -> List[Dict[str, Any]]:
-        if not tokens:
-            return []
-        norm_tokens = [t.lower() for t in tokens if t]
+        """Games sharing title words with ``tokens``, those sharing the most words first.
+
+        Common words ("the" alone is in thousands of titles) would otherwise fill the
+        limit with arbitrary games before the relevant ones are reached.
+        """
+        norm_tokens = sorted({t.lower() for t in tokens if t})
         if not norm_tokens:
             return []
         cur = self.get_connection().cursor()
         placeholders = ",".join("?" for _ in norm_tokens)
         query = f"""
-            SELECT DISTINCT {_SELECT_GAME_FIELDS}
-            FROM ludusavi_fuzzy f
+            SELECT {_SELECT_GAME_FIELDS}
+            FROM (
+                SELECT game_id, COUNT(DISTINCT token) AS hits
+                FROM ludusavi_fuzzy
+                WHERE token IN ({placeholders})
+                GROUP BY game_id
+                ORDER BY hits DESC, game_id
+                LIMIT ?
+            ) f
             JOIN ludusavi_games g ON f.game_id = g.id
             LEFT JOIN gbm_configs c ON g.id = c.game_id
-            WHERE f.token IN ({placeholders})
-            LIMIT ?
+            ORDER BY f.hits DESC, g.id
         """
         cur.execute(query, (*norm_tokens, limit))
         rows = cur.fetchall()

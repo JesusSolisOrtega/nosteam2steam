@@ -1,5 +1,6 @@
 """Architecture matching, launch conditions, and filesystem path resolution."""
 
+from functools import lru_cache
 import os
 from pathlib import Path
 import platform
@@ -14,8 +15,12 @@ def is_64bit_system() -> bool:
     return sys.maxsize > 2**32
 
 
+@lru_cache(maxsize=1)
 def supports_vulkan() -> bool:
-    """Verifies Vulkan graphics API support on the local system."""
+    """Verifies Vulkan graphics API support on the local system.
+
+    Runs ``vulkaninfo`` (a full device enumeration), so the answer is cached for the process.
+    """
     try:
         return (
             subprocess.run(["vulkaninfo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False).returncode == 0
@@ -24,6 +29,7 @@ def supports_vulkan() -> bool:
         return False
 
 
+@lru_cache(maxsize=1)
 def is_steamos() -> bool:
     """Detects whether host environment is SteamOS or Steam Deck."""
     indicators = ("/usr/share/steamos", "/etc/steamos-release", str(Path.home() / "deck"), "/home/deck")
@@ -85,7 +91,6 @@ def select_best_path(relative_path: str, base_path: str) -> Optional[str]:
     """Selects the best available executable candidate matching host architecture and Vulkan."""
     dir_cache: Dict[str, List[str]] = {}
     is_64bit = is_64bit_system()
-    supports_vk = supports_vulkan() or is_steamos()
 
     valid = []
     for candidate in generate_alternative_paths(relative_path):
@@ -95,6 +100,10 @@ def select_best_path(relative_path: str, base_path: str) -> Optional[str]:
 
     if not valid:
         return None
+    if len(valid) == 1:
+        return valid[0]
+    # Only ask the system about Vulkan when a Vulkan variant is among the candidates.
+    supports_vk = any("vk" in p.lower() for p in valid) and (supports_vulkan() or is_steamos())
 
     def score(p: str) -> int:
         pl = p.lower()

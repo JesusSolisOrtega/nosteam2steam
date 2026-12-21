@@ -763,6 +763,40 @@ class TestIdentificationRegressions(unittest.TestCase):
         self.assertIsNone(match)
         self.assertIsNone(candidate)
 
+    def test_unknown_steam_appid_falls_back_to_the_title(self):
+        folder = self.sync / "Space Haven"
+        _touch(folder / "spacehaven.exe")
+        (folder / "steam_appid.txt").write_text("3928990", encoding="utf-8")
+        match = PlatformResolver(repository=self.repo).resolve("Space Haven", str(folder))
+        assert match is not None
+        self.assertEqual(match["game_name"], "Space Haven")
+        self.assertEqual(match["steam_id"], "979110")
+        self.assertIn("<base>/savegames", match["files"])
+        self.assertIn("gbm_config", match)
+
+    def test_placeholder_appid_480_is_not_spacewar(self):
+        folder = self.sync / "Emberward"
+        _touch(folder / "Emberward.exe")
+        (folder / "steam_appid.txt").write_text("480", encoding="utf-8")
+        match = PlatformResolver(repository=self.repo).resolve("Emberward", str(folder))
+        assert match is not None
+        self.assertEqual(match["game_name"], "Emberward")
+        self.assertEqual(match["steam_id"], "222")
+
+    def test_gog_info_carries_the_gbm_config(self):
+        import json
+
+        folder = self.sync / "Iratus Lord of the Dead"
+        _touch(folder / "Iratus.exe")
+        (folder / "goggame-1207664893.info").write_text(json.dumps({
+            "gameId": "1207664893", "rootGameId": "1207664893", "name": "Iratus: Lord of the Dead",
+            "playTasks": [{"isPrimary": True, "path": "Iratus.exe"}],
+        }), encoding="utf-8")
+        match = PlatformResolver(repository=self.repo).resolve(folder.name, str(folder))
+        assert match is not None
+        self.assertEqual(match["gog_id"], "1207664893")
+        self.assertEqual(match["gbm_config"], {"process_name": "Iratus"})
+
     def test_fuzzy_candidates_sharing_more_words_come_first(self):
         results = self.repo.get_fuzzy_matches_by_tokens(["space", "haven"], limit=1)
         self.assertEqual([r["game_name"] for r in results], ["Space Haven"])

@@ -172,6 +172,9 @@ class TestPathConversion(GbmTestCase):
             "<winPublic>/Documents/Game": "%COMMONDOCUMENTS%\\Game",
             "<winProgramData>/Game": "%PROGRAMDATA%\\Game",
             "<root>/userdata/<storeUserId>/123/remote": "%Steam%\\userdata\\%SteamID3%\\123\\remote",
+            # Absolute Ludusavi paths (GBM has no user-name or Windows-folder variable):
+            "C:/Users/<osUserName>/Documents/My Games/Game": "%USERPROFILE%\\Documents\\My Games\\Game",
+            "<winDir>/Game": "C:\\Windows\\Game",
             "<winAppData>/Game/<storeUserId>": "%APPDATA%\\Game",
             # Already converted by older versions:
             "%APPDATA%/Game": "%APPDATA%\\Game",

@@ -79,6 +79,38 @@ class TestPathConverter(unittest.TestCase):
                 self.assertEqual(results[0]["path"].resolve(), save_file.resolve())
 
 
+class TestLudusaviPrefixPaths(unittest.TestCase):
+    """Ludusavi placeholders and absolute paths as they appear in the manifest."""
+
+    def _found(self, manifest_path, relative_on_disk):
+        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "12345" / "pfx" / "drive_c" / relative_on_disk / "slot.sav"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"save")
+            game = {"app_id_short": "12345", "files": {manifest_path: {"tags": ["save"]}}}
+            with patch("nosteam2steam.backup.path_converter.STEAM_COMPATDATA_DIR", Path(tmp_dir)):
+                found = [r["path"].resolve() for r in PathConverter.search_paths(manifest_path, game)]
+            return target.resolve() in found
+
+    def test_program_data_is_drive_c_program_data(self):
+        self.assertTrue(self._found("<winProgramData>/Studio/Game/slot.sav", "ProgramData/Studio/Game"))
+
+    def test_absolute_paths_with_the_os_user_name(self):
+        self.assertTrue(self._found(
+            "C:/Users/<osUserName>/Documents/My Games/Game/slot.sav", "users/steamuser/Documents/My Games/Game"
+        ))
+
+    def test_drive_letter_paths_are_windows_only(self):
+        self.assertEqual(PathConverter._determine_target_systems("C:/Program Files/Game"), ["windows"])
+
+    def test_absolute_program_files_paths(self):
+        self.assertTrue(self._found("C:/Program Files (x86)/Game/slot.sav", "Program Files (x86)/Game"))
+
+
 class TestGbmPathResolution(unittest.TestCase):
     GAME = {"app_id_short": "3000000001", "exe_path": "/games/Foo/bin/foo.exe", "install_dir": "Foo"}
 
@@ -99,6 +131,7 @@ class TestGbmPathResolution(unittest.TestCase):
         appdata = self.resolve("%APPDATA%\\Foo")
         self.assertEqual(appdata.parts[-5:], ("users", "steamuser", "AppData", "Roaming", "Foo"))
         self.assertEqual(self.resolve("C:\\Games\\Foo").parts[-3:], ("drive_c", "Games", "Foo"))
+        self.assertEqual(self.resolve("%PROGRAMDATA%\\Steam\\Zuma").parts[-4:], ("drive_c", "ProgramData", "Steam", "Zuma"))
 
     def test_unresolvable_paths_raise_instead_of_pointing_at_the_working_directory(self):
         for path, game in [

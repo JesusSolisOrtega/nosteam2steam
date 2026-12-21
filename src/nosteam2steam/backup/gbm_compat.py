@@ -170,6 +170,9 @@ def gbm_save_fields(
             ("%PUBLIC%/Documents", "%COMMONDOCUMENTS%"),
             ("<winPublic>", "%COMMONDOCUMENTS%/.."),
             ("%PUBLIC%", "%COMMONDOCUMENTS%/.."),
+            # Absolute Ludusavi paths: GBM has no user-name variable, only %USERPROFILE%.
+            ("C:/Users/<osUserName>", "%USERPROFILE%"),
+            ("<winDir>", "C:/Windows"),
             ("<home>", "%USERPROFILE%"),
             ("<winAppData>", "%APPDATA%"),
             ("<winLocalAppDataLow>", "%USERPROFILE%/AppData/LocalLow"),

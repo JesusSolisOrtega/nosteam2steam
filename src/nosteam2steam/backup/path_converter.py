@@ -9,6 +9,9 @@ from nosteam2steam.steam.environment import STEAM_COMPATDATA_DIR, STEAM_ROOT, ge
 
 logger = logging.getLogger(__name__)
 
+# The system drive prefix of an absolute Windows path; under Proton it is the prefix's drive_c.
+_SYSTEM_DRIVE = re.compile(r"^[Cc]:[\\/]*")
+
 
 class PathConverter:
     CONVERSION_MAP = {
@@ -18,8 +21,11 @@ class PathConverter:
         "<winLocalAppDataLow>": ("users/steamuser/AppData/LocalLow", "%USERPROFILE%\\AppData\\LocalLow"),
         "<winDocuments>": ("users/steamuser/Documents", "%USERDOCUMENTS%"),
         "<winPublic>": ("users/Public", "%PUBLIC%"),
-        "<winProgramData>": ("users/Public", "%PROGRAMDATA%"),
+        # Wine keeps the ProgramData folder at drive_c/ProgramData, not under users/Public.
+        "<winProgramData>": ("ProgramData", "%PROGRAMDATA%"),
         "<winDir>": ("windows", "%WINDIR%"),
+        # Ludusavi writes some paths as C:/Users/<osUserName>/...; the Proton user is steamuser.
+        "<osUserName>": ("steamuser", "%USERNAME%"),
         # Linux (Native)
         "<xdgData>": (".local/share", "$XDG_DATA_HOME"),
         "<xdgConfig>": (".config", "$XDG_CONFIG_HOME"),
@@ -109,6 +115,8 @@ class PathConverter:
     def _determine_target_systems(original_path: str, system: str = "auto") -> List[str]:
         if system != "auto":
             return [system]
+        if _DRIVE_LETTER.match(original_path):
+            return ["windows"]  # resolved on Linux it would hang off the working directory
         systems = []
         if any(v in original_path for v in ["<win", "%APPDATA%"]):
             systems.append("windows")
@@ -177,6 +185,8 @@ class PathConverter:
                     or original_path.startswith("<base>")
                     or original_path.startswith("<root>")
                 ):
+                    # Absolute Ludusavi paths ("C:/Program Files/...") live in drive_c.
+                    physical_path = _SYSTEM_DRIVE.sub("", physical_path)
                     if physical_path.startswith("drive_c/"):
                         physical_path = physical_path[8:]
                     return (proton_path / physical_path).resolve()
@@ -450,6 +460,7 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
         "%PROGRAMFILES%": "Program Files",
         "%PROGRAMFILES(X86)%": "Program Files (x86)",
         "%PUBLIC%": "users/Public",
+        "%PROGRAMDATA%": "ProgramData",
         "%TEMP%": "users/steamuser/AppData/Local/Temp",
         "%COMMONDOCUMENTS%": "users/Public/Documents",
         "%Steam%": "Program Files (x86)/Steam",
@@ -462,7 +473,7 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
         expanded_path = expanded_path.replace(ph, physical)
 
     # GBM absolute paths on the system drive (drive letter C) live under drive_c.
-    expanded_path = re.sub(r"^[Cc]:[\\/]*", "", expanded_path)
+    expanded_path = _SYSTEM_DRIVE.sub("", expanded_path)
     relative_path = Path(expanded_path.replace("\\", "/"))
 
     needs_proton = not (

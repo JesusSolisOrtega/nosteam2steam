@@ -107,7 +107,12 @@ def _sync_game(
             logger.error(f"Missing metadata for {archive}")
             report.failed.append(game_name)
             continue
-        metadata = {**metadata, "game_name": metadata.get("game_name", game_name)}
+        metadata = {
+            **metadata,
+            "game_name": metadata.get("game_name", game_name),
+            "exe_path": game_data.get("exe_path"),
+            "install_dir": game_data.get("install_dir"),
+        }
         try:
             spec = _spec_for_backup(metadata, game_data)
         except ValueError as e:

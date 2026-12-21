@@ -59,7 +59,6 @@ logger = logging.getLogger(__name__)
 BACKUP_VERSIONS_TO_KEEP = 1
 LAYOUT_VERSION = "2"
 LAYOUT_ELEMENT = "NoSteam2SteamLayout"
-UPDATED_BY = "NoSteam2Steam"
 
 # Plain LZMA2 at preset 3. py7zr's default (x86 BCJ + LZMA2 preset 7) runs single-threaded
 # at about 4 MB/s, so a 1.2 GB save took six minutes to back up; preset 3 is about five
@@ -516,9 +515,12 @@ def hash_archive_contents(archive_path: PathLike, spec: SaveSpec) -> Optional[st
 def xml_for_archive(metadata: Dict[str, object], existing_xml: Optional[bytes] = None) -> bytes:
     """Builds the GBM manifest for a new archive version.
 
-    The manifest of an existing archive is preserved (GBM ID, name, paths, filters) and
-    only its backup header is refreshed; otherwise it is built from ``metadata``.
+    The game configuration of an archive written by GBM is preserved as is and only its
+    backup header is refreshed. Manifests written by this tool are kept importable by GBM
+    (see :mod:`nosteam2steam.backup.gbm_compat`); new ones are built from ``metadata``.
     """
+    from nosteam2steam.backup import gbm_compat
+
     root: Optional[ET.Element] = None
     if existing_xml:
         try:
@@ -528,6 +530,9 @@ def xml_for_archive(metadata: Dict[str, object], existing_xml: Optional[bytes] =
 
     if root is None:
         root = build_gbm_xml_root(dict(metadata))
+        gbm_compat.make_gbm_native(root, metadata)
+    elif gbm_compat.written_by_this_tool(root, LAYOUT_ELEMENT):
+        gbm_compat.make_gbm_native(root, metadata)
 
     backup_data = root.find("BackupData")
     if backup_data is None:
@@ -541,8 +546,9 @@ def xml_for_archive(metadata: Dict[str, object], existing_xml: Optional[bytes] =
 
     _set("ManifestID", str(uuid.uuid4()))
     _set("DateUpdated", str(int(time.time())))
-    _set("UpdatedBy", UPDATED_BY)
+    _set("UpdatedBy", gbm_compat.device_name())
     _set(LAYOUT_ELEMENT, LAYOUT_VERSION)
+    gbm_compat.update_backup_header(backup_data, root.find("GameData"))
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
 
 

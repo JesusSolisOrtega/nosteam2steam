@@ -29,7 +29,7 @@
   - Automatically extracts application icons from Windows `.exe` headers and fetches cover art, banners, and logos.
   - Detects and assigns the highest available Proton or GE-Proton compatibility layer across system-wide and user directories.
 - **Save Game Backup and Synchronization:**
-  - Full compatibility with the Game Backup Monitor (GBM) `.7z` archive format.
+  - Two-way compatibility with Game Backup Monitor (GBM): restores archives made by GBM on Windows, and the archives it writes can be imported by GBM (*Tools → Import → Backup Files*). Games from the official GBM list carry GBM's own configuration, so importing never alters a GBM user's settings; other games get GBM-style paths. Registry saves are the exception (GBM keeps them as `.reg` files).
   - Three-way synchronization between local saves and a centralized backup folder: only the side that changed since the last sync is copied; when both changed, you decide (or, in headless mode, the game is skipped and reported). Nothing is overwritten silently.
   - Discovers save prefixes across all storage drives and secondary Steam libraries registered in `libraryfolders.vdf`.
   - Translates Windows environment paths (`<winAppData>`, `<winDocuments>`, etc.) and Linux native paths (`<xdgDataHome>`, `<xdgConfigHome>`) using case-insensitive path resolution on *ext4*.

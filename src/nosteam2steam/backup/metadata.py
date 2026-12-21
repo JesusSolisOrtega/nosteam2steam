@@ -121,6 +121,20 @@ def load_metadata_from_7z(file_path_7z: Union[Path, str]) -> Optional[Dict[str, 
                     "ExcludeList": root.findtext(".//GameData/ExcludeList") or "",
                     "os_code": root.findtext(".//GameData/OS") or "",
                 }
+                # GameData holds what GBM uses; the exact path this tool resolves, when it
+                # differs, is kept beside it.
+                from nosteam2steam.backup.gbm_compat import source_fields
+
+                source = source_fields(root)
+                if source is not None:
+                    metadata.update(
+                        {
+                            "original_path": source["Path"],
+                            "folder_save": source["FolderSave"] or "true",
+                            "FileType": source["FileType"],
+                            "ExcludeList": source["ExcludeList"],
+                        }
+                    )
                 return metadata
     except Exception as e:
         logger.info(f"Error reading metadata file: {e}")

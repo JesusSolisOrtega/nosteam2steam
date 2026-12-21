@@ -193,7 +193,7 @@ def _extract_single_gbm_element(
     exlist = game.findtext("ExcludeList") or ""
     os_elem = game.findtext("OS")
     os_code = int(os_elem) if os_elem and os_elem.isdigit() else 1
-    tags = [t.text for t in game.findall("Tags/Tag") if t.text]
+    tags = [name for name in (t.findtext("Name") for t in game.findall("Tags/Tag")) if name]
     tags_json = json.dumps(tags)
     return gname, pname, gid, wpath, is_folder, ftype, exlist, os_code, tags_json
 

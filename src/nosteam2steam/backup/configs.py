@@ -56,7 +56,7 @@ def _parse_single_gbm_game(game: ET.Element) -> Optional[Tuple[str, Dict[str, An
     if not name:
         return None
     os_elem = game.findtext("OS")
-    tags = [tag.text or "" for tag in game.findall("Tags/Tag") if tag.text]
+    tags = [name for name in (tag.findtext("Name") for tag in game.findall("Tags/Tag")) if name]
     entry = {
         "original_name": name,
         "GBM_ID": game.findtext("ID") or "",

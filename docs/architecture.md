@@ -264,9 +264,16 @@ During shortcut generation in `nosteam2steam.steam.shortcuts.add_games_to_shortc
 
 ### 4.1 GBM Archive Specification
 
-NoSteam2Steam conforms to the Game Backup Monitor (GBM) standard:
-- **Archive Format:** `.7z` container compressed with LZMA/LZMA2.
-- **Embedded Metadata:** Each archive stores a JSON metadata structure detailing original Windows paths, configuration identifiers, file modification timestamps, and game signatures.
+Archives follow Game Backup Monitor (GBM) so that they can be shared in both directions: NoSteam2Steam restores archives made by GBM on Windows, and GBM users can import the archives NoSteam2Steam writes (*Tools → Import → Backup Files*).
+
+- **Archive format:** a solid `.7z` (LZMA2) whose members are the save files relative to the save folder, as GBM stores them, plus the manifest `_gbm_backup_metadata.xml` (stored first so it can be read without decompressing the save).
+- **Manifest:** the XML GBM serializes from its `BackupMetadata` class: `GBM_Backup/@AppVer`, `BackupData` (`ManifestID`, `DateUpdated` as Unix seconds, `UpdatedBy`, `IsDifferentialParent`, `DifferentialParent`) and `GameData` (the game configuration: `ID`, `Name`, `ProcessName`, `Parameter`, `Path`, `FolderSave`, `AppendTimeStamp`, `BackupLimit`, `FileType`, `ExcludeList`, `MonitorOnly`, `Comments`, `IsRegEx`, `RecurseSubFolders`, `OS`, `UseWindowTitle`, `Differential`, `DiffInterval`, `Tags`, `ConfigLinks`). GBM reads it with .NET `XmlSerializer`, so booleans are `true`/`false` and numbers are never empty.
+- **Each new version** gets a new `ManifestID`, the current `DateUpdated` and the device name in `UpdatedBy` (GBM writes the computer name). A full archive of a GBM *differential* game is marked `IsDifferentialParent`.
+- **`GameData` must be what GBM would use** (`backup/gbm_compat.py`): when importing, GBM looks the game up by `ID` and, if the core fields differ, *replaces the user's configuration* with the archive's. Therefore:
+  - archives written by GBM keep their `GameData` untouched;
+  - games of the official GBM list carry the list's `<Game>` element verbatim (looked up by `ID`, or by name and process when the save fields are identical, so a Ludusavi-derived game GBM users already have gets its official `ID`);
+  - other games get the path GBM's own Ludusavi import produces: GBM variables (`%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%Steam%`, `%SteamID3%`), Windows separators, `<base>` made relative to the executable folder, single files split into folder + `FileType`. The exact path NoSteam2Steam resolves is kept in `BackupData/NoSteam2SteamSource`, an element GBM ignores, together with the layout marker `NoSteam2SteamLayout`.
+- **Not interchangeable:** GBM backs up registry saves as standalone `.reg` files, while NoSteam2Steam stores them inside the `.7z`; GBM cannot import those. `RecurseSubFolders=false` is not honoured when NoSteam2Steam creates a backup (subfolders matching the filters are included); GBM restores such archives normally.
 
 ### 4.2 Proton Prefix Normalization and Path Conversion
 
@@ -507,6 +514,7 @@ nosteam2steam/
 │   ├── lost_saves.py    # Unindexed save game discovery and alternative AppID reconciliation
 │   ├── manager.py       # High-level backup synchronization and rollback workflow controller
 │   ├── metadata.py      # Game Backup Monitor (GBM) XML metadata serialization and deserialization
+│   ├── gbm_compat.py    # Keeps archive manifests importable by GBM (official configs, GBM paths)
 │   ├── path_converter.py# Windows path variable translation to Proton prefix filesystem paths
 │   ├── registry.py      # Proton prefix Windows registry (<winRegistry>) export and merge
 │   ├── restore.py       # Backup selection per save path and rollback to previous versions

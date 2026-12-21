@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A race in parallel archive extraction could mix up files from archives with several 7z blocks.
 
 ### Changed
+- **Archives can be imported by Game Backup Monitor.** The manifest of games from the official GBM list carries GBM's configuration verbatim (all fields, tags and the GBM ID), so importing on Windows no longer replaces a user's settings (process regex, launch parameter, comments…) with partial values. Ludusavi-based games get the paths GBM itself would use (`<base>/savegames` → `savegames`, Windows separators, files as folder + `FileType`); the path NoSteam2Steam resolves is kept in its own element. Every version gets the device name in `UpdatedBy`, and full archives of differential GBM games are marked as differential parents. Archives written by GBM keep their game configuration.
 - Keeps the previous version of each backup (`.bak`) and writes temporary files outside the synced backups folder; the rollback menu also lists local-save snapshots.
 - Backups are compressed with plain LZMA2 (preset 3) instead of py7zr's default x86 filter + preset 7: about five times faster (a 1.2 GB save went from six minutes to about one) for archives roughly 10–15% larger. The GBM manifest is stored first, so reading it no longer decompresses the whole archive.
 - Hashing a backup no longer extracts it to disk: members are hashed while they are decompressed (and CRC-checked). The content hash is now built from per-file digests.

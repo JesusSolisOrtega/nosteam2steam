@@ -151,7 +151,7 @@ def _write_backup(spec: SaveSpec, archive: Path, metadata: Dict[str, Any]) -> Bu
     return build_archive(spec, archive, xml_for_archive(metadata))
 
 
-def create_backup_gbm(game_name, config_save, process_name, backup_root_dir, pfx_dir=None):
+def create_backup_gbm(game_name, config_save, process_name, backup_root_dir, pfx_dir=None, game_data=None):
     """Creates a backup of one Ludusavi save location as a GBM-compatible 7z archive."""
     config_id = generate_config_id(game_name, config_save)
     folder_name = f"{game_name} [{config_id}]"
@@ -174,8 +174,10 @@ def create_backup_gbm(game_name, config_save, process_name, backup_root_dir, pfx
         "original_path": original_path,
         "meta_path": config_save.get("meta_path", original_path),
         "is_folder": is_folder,
-        "os_code": assign_os_code(config_save.get("when", [])),
+        "os_code": _os_code_for(config_save),
         "tags": ["Ludusavi"],
+        "exe_path": (game_data or {}).get("exe_path"),
+        "install_dir": (game_data or {}).get("install_dir"),
         "ExcludeList": "",
         "FileType": "",
     }
@@ -189,6 +191,16 @@ def create_backup_gbm(game_name, config_save, process_name, backup_root_dir, pfx
         "local_hash": result.local_hash,
         "archive_hash": result.archive_hash,
     }
+
+
+def _os_code_for(config_save: Dict[str, Any]) -> int:
+    """GBM OS code of the save actually found (a Proton prefix save is a Windows save)."""
+    system = str(config_save.get("system") or "")
+    if system.startswith("windows"):
+        return 1
+    if system == "linux":
+        return 2
+    return assign_os_code(config_save.get("when", []))
 
 
 def _resolve_alternative_proton_path(
@@ -239,6 +251,8 @@ def create_backup_from_gbm(game_name, gbm_config, backup_root_dir, game_data=Non
             "is_folder": bool(gbm_config.get("is_folder", False)),
             "os_code": gbm_config.get("OS", 1),
             "tags": gbm_config.get("Tags", []),
+            "exe_path": (game_data or {}).get("exe_path"),
+            "install_dir": (game_data or {}).get("install_dir"),
         }
         result = _write_backup(spec, Path(backup_root_dir) / name / f"{name}.7z", metadata)
         _record_gbm_history(game_name, gbm_config["GBM_ID"])
@@ -353,6 +367,7 @@ def verify_and_create_missing_backup(
                 process_name=process_name,
                 backup_root_dir=backups_path,
                 pfx_dir=pfx_dir,
+                game_data=game_data,
             )
             _store_record(record, game_name, result, "Ludusavi")
             successes += 1

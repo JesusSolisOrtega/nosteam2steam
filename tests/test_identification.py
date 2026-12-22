@@ -868,3 +868,33 @@ class TestUnmatchedCandidates(unittest.TestCase):
         self.assertEqual(
             GameDataManager.get_excluded_folders("/Games", {"X": {"exe_path": "/Games/loose.exe"}}), set()
         )
+
+
+class TestExecutableStability(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.game = Path(self.tmp.name) / "Games" / "Dead Weight"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _keep(self, old: str, new: str) -> str:
+        from nosteam2steam.identification.data_manager import keep_known_executable
+
+        return keep_known_executable("Dead Weight", {"exe_path": old}, {"exe_path": new})["exe_path"]
+
+    def test_existing_executable_is_kept(self):
+        old = _touch(self.game / "Dead_weight.console.exe")
+        new = _touch(self.game / "Dead_weight.exe")
+        self.assertEqual(self._keep(str(old), str(new)), str(old))
+
+    def test_missing_or_non_game_executables_are_replaced(self):
+        new = _touch(self.game / "Dead_weight.exe")
+        self.assertEqual(self._keep(str(self.game / "dead_weight.exe").lower(), str(new)), str(new))
+        installer = _touch(self.game / "setup_dead_weight_1.0_(123).exe")
+        self.assertEqual(self._keep(str(installer), str(new)), str(new))
+
+    def test_executable_of_another_folder_is_not_kept(self):
+        other = _touch(Path(self.tmp.name) / "Games" / "Other" / "other.exe")
+        new = _touch(self.game / "Dead_weight.exe")
+        self.assertEqual(self._keep(str(other), str(new)), str(new))

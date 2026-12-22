@@ -898,3 +898,51 @@ class TestExecutableStability(unittest.TestCase):
         other = _touch(Path(self.tmp.name) / "Games" / "Other" / "other.exe")
         new = _touch(self.game / "Dead_weight.exe")
         self.assertEqual(self._keep(str(other), str(new)), str(new))
+
+
+class TestNonLaunchableGames(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.games = Path(self.tmp.name) / "Games"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_only_launchable_games_get_shortcuts_and_records_are_kept(self):
+        from nosteam2steam.identification.data_manager import is_launchable
+        from nosteam2steam.steam.shortcuts import load_games
+        from nosteam2steam.user_state import get_user_state_db
+
+        alive = _touch(self.games / "Alive" / "alive.exe")
+        installer = _touch(self.games / "Iratus GOG" / "setup_iratus_1.0_(47982).exe")
+        manual_installer = _touch(self.games / "Odd" / "setup_odd_launcher.exe")
+        games = {
+            "Alive": {"name": "Alive", "exe_path": str(alive)},
+            "Gone": {"name": "Gone", "exe_path": str(self.games / "Gone" / "gone.exe")},
+            "Gone manual": {"name": "Gone manual", "exe_path": str(self.games / "G2" / "x.exe"), "user_selected": True},
+            "Iratus GOG": {"name": "Iratus GOG", "exe_path": str(installer)},
+            "Odd": {"name": "Odd", "exe_path": str(manual_installer), "user_selected": True},
+        }
+        self.assertEqual(sorted(k for k, g in games.items() if is_launchable(g)), ["Alive", "Odd"])
+
+        db = get_user_state_db()
+        try:
+            db.save_installed_games(games)
+            self.assertEqual(sorted(load_games(db)), ["Alive", "Odd"])
+            self.assertEqual(sorted(db.get_installed_games()), sorted(games))  # nothing deleted
+        finally:
+            db.save_installed_games({})
+
+    def test_registered_game_with_a_missing_executable_is_offered_again(self):
+        from nosteam2steam.user_state import get_user_state_db
+
+        db = get_user_state_db()
+        try:
+            _touch(self.games / "Menace" / "Menace.exe")
+            db.save_installed_games({"Menace": {"exe_path": str(self.games / "menace" / "menace.exe")}})
+            db.save_unmatched_candidates([])
+            GameMatcher(sync_folder=str(self.games), indexes=_catalog_repo()).associate_exes_with_ids()
+            self.assertEqual([c["folder_name"] for c in db.get_unmatched_candidates()], ["Menace"])
+        finally:
+            db.save_installed_games({})
+            db.save_unmatched_candidates([])

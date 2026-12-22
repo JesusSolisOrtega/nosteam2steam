@@ -198,7 +198,7 @@ Once a game is registered, its executable is kept on later runs while it still e
 
 ### 2.6 Unmatched Candidate Cataloging and Guided Manual Registration
 
-A folder whose executables match no catalog entry is not registered automatically: a wrong guess would create a Steam shortcut, with Proton configured, that the user never confirmed. `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides), and offers the folder in the manual addition assistant. Folders of games already registered, by the user or by older versions that registered unknown games, are not offered again.
+A folder whose executables match no catalog entry is not registered automatically: a wrong guess would create a Steam shortcut, with Proton configured, that the user never confirmed. `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides), and offers the folder in the manual addition assistant. Folders of games already registered, by the user or by older versions that registered unknown games, are not offered again while those games can get a shortcut (§3.5).
 
 Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3`, replacing only the candidates of the sync folder just scanned (identification runs once per sync folder, and a folder that no longer has candidates has its old ones cleared) (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
 ```json
@@ -302,6 +302,15 @@ To provision application icons without requiring internet connectivity:
 ### 3.4 Concurrent Steam Grid Artwork Retrieval
 
 During shortcut generation in `nosteam2steam.steam.shortcuts.add_games_to_shortcuts`, visual asset downloading is decoupled from binary VDF encoding. The preloader (`_preload_all_game_artwork`) dispatches artwork retrieval tasks across a thread worker pool (`ThreadPoolExecutor`), acquiring vertical capsules, hero banners, logos, and icon containers concurrently. This eliminates sequential network round-trip bottlenecks before writing `shortcuts.vdf`.
+
+### 3.5 Removing Dead Shortcuts
+
+Shortcuts of games that can no longer be launched are removed automatically, so nobody has to delete them one by one, which is tedious in Steam Deck's game mode. The game records themselves stay in `installed_games` as history (identifier lineage, lost-save recovery, later detections); they just stop producing shortcuts.
+
+1. **Which games get a shortcut** (`data_manager.is_launchable`): the executable must exist, and a game identified automatically must not point to an installer or tool (`is_installer_executable`, §2.5: uninstallers, installers, redistributables, crash reporters), which older versions could register. A game added by the user keeps its executable whatever it is called. Only launchable games keep their folder out of the unmatched candidates: a folder whose record points to a missing file (such as the lowercased paths older versions stored) and that identification cannot match is offered for manual addition again.
+2. **Which shortcuts are removed** (`vdf_binary.get_valid_shortcuts`): only shortcuts whose AppID NoSteam2Steam generated (current games and `game_id_history`). Such a shortcut is removed when its executable is missing, whether the game was identified automatically or added by the user, unless it lives on a removable volume that is not mounted (`is_on_unavailable_volume`: `/run/media/<user>/<label>`, `/media`, `/mnt`), so taking the SD card out removes nothing. It is also removed when it points to an installer that is not the executable of a launchable game. Shortcuts created by the user or by other tools are never removed.
+
+Only the strict installer patterns are used here, not the broader `IGNORED_FILES` used during identification, which also holds names such as `launcher` that are the real entry point of some games.
 
 ---
 
@@ -601,7 +610,7 @@ nosteam2steam/
 │   ├── icon_extractor.py# Windows PE icon extraction, scoring, and ICO file packaging
 │   ├── ids.py           # CRC32 and FNV AppID / shortcut ID mathematical generation
 │   ├── shortcuts.py     # Shortcut registration, artwork preload, Steam-close prompt
-│   └── vdf_binary.py    # Binary VDF I/O; prunes only stale shortcuts created by this tool
+│   └── vdf_binary.py    # Binary VDF I/O; prunes only stale shortcuts created by this tool (§3.5)
 ├── locales/             # JSON translation catalogs (18 languages; Valencian/Urdu aliases)
 ├── atomic.py            # Zero-dependency atomic file writing and .bak creation context manager
 ├── desktop.py           # XDG desktop entry specification generator and system installer

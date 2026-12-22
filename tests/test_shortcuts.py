@@ -244,6 +244,35 @@ class TestShortcutPruning(unittest.TestCase):
             self.assertEqual(removed, 0)
             self.assertEqual(len(valid), 4)
 
+    def test_owned_shortcuts_to_installers_are_removed_unless_registered(self):
+        import os
+        import tempfile
+
+        from nosteam2steam.steam.ids import generate_short_app_id, generate_shortcut_id
+        from nosteam2steam.steam.shortcuts import _not_a_game_check, create_shortcut_dict
+        from nosteam2steam.steam.vdf_binary import get_valid_shortcuts
+
+        with tempfile.TemporaryDirectory() as tmp:
+            exes = {}
+            for name, rel in (("Old", "old/setup_old_1.0_(1).exe"), ("Manual", "manual/unins000.exe"),
+                              ("Foreign", "foreign/setup_x.exe"), ("Game", "game/game.exe")):
+                exes[name] = os.path.join(tmp, rel)
+                os.makedirs(os.path.dirname(exes[name]))
+                open(exes[name], "wb").close()
+            entries = {
+                str(i): create_shortcut_dict(generate_shortcut_id(exe, name), name, exe)
+                for i, (name, exe) in enumerate(exes.items())
+            }
+            path = os.path.join(tmp, "shortcuts.vdf")
+            self._write(path, entries)
+            owned = {int(generate_short_app_id(exes[n], n)) for n in ("Old", "Manual", "Game")}
+            registered = {"Manual": {"exe_path": exes["Manual"], "user_selected": True},
+                          "Game": {"exe_path": exes["Game"]}}
+
+            valid, removed = get_valid_shortcuts(path, owned, _not_a_game_check(registered))
+            self.assertEqual(removed, 1)
+            self.assertEqual(sorted(v["appname"] for v in valid.values()), ["Foreign", "Game", "Manual"])
+
     def test_unavailable_volume_detection(self):
         from nosteam2steam.steam.vdf_binary import is_on_unavailable_volume
 

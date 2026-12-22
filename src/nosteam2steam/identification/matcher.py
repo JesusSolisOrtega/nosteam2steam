@@ -14,7 +14,7 @@ from nosteam2steam.config import (
     YAML_FILE,
 )
 from nosteam2steam.identification.candidates import CandidateResolver
-from nosteam2steam.identification.data_manager import GameDataManager
+from nosteam2steam.identification.data_manager import GameDataManager, is_launchable
 from nosteam2steam.identification.heuristics import is_installer_executable
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.platform import PlatformResolver
@@ -98,7 +98,8 @@ class GameMatcher:
 
         # Folders of games already registered (e.g. unknown games added by older
         # versions) have their shortcut: they are not offered for manual addition again.
-        registered = data_manager.get_excluded_folders(self.sync_folder, data_manager.get_current_data())
+        live_games = {k: g for k, g in data_manager.get_current_data().items() if is_launchable(g)}
+        registered = data_manager.get_excluded_folders(self.sync_folder, live_games)
         unmatched_candidates = [c for c in unmatched_candidates if c["folder_name"].lower() not in registered]
         self._save_unmatched_candidates(self.sync_folder, unmatched_candidates)
 

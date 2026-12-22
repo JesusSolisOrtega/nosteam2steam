@@ -77,7 +77,9 @@ def load_games(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
         for game in games.values():
             if "exe_path" in game:
                 game["exe_path"] = os.path.expanduser(game["exe_path"])
-        return {key: value for key, value in games.items() if os.path.exists(value.get("exe_path", ""))}
+        from nosteam2steam.identification.data_manager import is_launchable
+
+        return {key: value for key, value in games.items() if is_launchable(value)}
     except Exception as e:
         logger.error(f"Error loading games from user state: {e}")
         return {}
@@ -216,6 +218,17 @@ def _preload_all_game_artwork(
     return updated
 
 
+def _not_a_game_check(games: Dict[str, Any]) -> Callable[[str], bool]:
+    """Recognizes installer executables, except those of registered games.
+
+    A game the user added by hand keeps its shortcut whatever its executable is called.
+    """
+    from nosteam2steam.identification.heuristics import is_installer_executable
+
+    registered = {os.path.normcase(os.path.normpath(g.get("exe_path", ""))) for g in games.values() if g.get("exe_path")}
+    return lambda exe: is_installer_executable(exe) and os.path.normcase(os.path.normpath(exe)) not in registered
+
+
 def add_games_to_shortcuts(
     games: Dict[str, Any],
     user_id: str,
@@ -231,7 +244,7 @@ def add_games_to_shortcuts(
     user_config_dir = os.path.join(STEAM_USERDATA_DIR, user_id, "config")
     shortcuts_path = os.path.join(user_config_dir, SHORTCUTS_FILE)
 
-    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path, owned_appids)
+    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path, owned_appids, _not_a_game_check(games))
     shortcuts = reindex_shortcuts_alphabetically(valid_shortcuts)
 
     steam_id_mapping = {}

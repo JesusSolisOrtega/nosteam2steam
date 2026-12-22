@@ -5,7 +5,7 @@ import threading
 import time
 from typing import Any, Dict, Optional, Set
 
-from nosteam2steam.identification.heuristics import is_ignored_executable
+from nosteam2steam.identification.heuristics import is_ignored_executable, is_installer_executable
 from nosteam2steam.identification.lutris import LutrisDataEnhancer
 from nosteam2steam.user_state import UserStateDatabase, user_db
 
@@ -106,6 +106,20 @@ class GameDataManager:
                     excluded.add(top_subfolder.lower())
 
         return excluded
+
+
+def is_launchable(entry: Dict[str, Any]) -> bool:
+    """True when a registered game can get a Steam shortcut.
+
+    Its executable must exist, and a game identified automatically must not point to an
+    installer or tool (older versions could register a GOG installer or an uninstaller).
+    A game added by the user keeps its executable whatever it is called. Entries that
+    are not launchable stay in the database as a record; they just get no shortcut.
+    """
+    exe = os.path.expanduser(str(entry.get("exe_path") or ""))
+    if not exe or not os.path.exists(exe):
+        return False
+    return bool(entry.get("user_selected")) or not is_installer_executable(exe)
 
 
 def keep_known_executable(

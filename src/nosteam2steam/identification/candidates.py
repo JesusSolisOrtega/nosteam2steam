@@ -336,15 +336,9 @@ class CandidateResolver:
         if fuzzy_match:
             return fuzzy_match
 
-        # Unknown to the catalogue: still a game (it gets a shortcut), with no save paths.
-        return {
-            "exe_path": self._best_exe_path(exes, folder_name),
-            "game_name": folder_name,
-            "steam_id": "",
-            "lutris_id": "",
-            "gog_id": "",
-            "files": {},
-        }
+        # Unknown to the catalogue: left to the user, who confirms it in the manual
+        # addition assistant (GameMatcher records the folder as an unmatched candidate).
+        return None
 
     @staticmethod
     def _format_match(exe_path: str, meta: Dict[str, Any]) -> Dict[str, Any]:

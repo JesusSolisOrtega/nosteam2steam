@@ -96,8 +96,11 @@ class GameMatcher:
         unmatched_candidates = self._process_folders_cascade(folders_to_process)
         logger.info(f"Final matches found: {len(self.matches)}")
 
-        if unmatched_candidates:
-            self._save_unmatched_candidates(unmatched_candidates)
+        # Folders of games already registered (e.g. unknown games added by older
+        # versions) have their shortcut: they are not offered for manual addition again.
+        registered = data_manager.get_excluded_folders(self.sync_folder, data_manager.get_current_data())
+        unmatched_candidates = [c for c in unmatched_candidates if c["folder_name"].lower() not in registered]
+        self._save_unmatched_candidates(self.sync_folder, unmatched_candidates)
 
         return self.matches
 
@@ -174,14 +177,23 @@ class GameMatcher:
         }
 
     @staticmethod
-    def _save_unmatched_candidates(candidates: List[Dict[str, Any]]) -> None:
-        """Saves unmatched candidates to UserStateDatabase."""
-        if not candidates:
-            return
+    def _save_unmatched_candidates(sync_folder: str, candidates: List[Dict[str, Any]]) -> None:
+        """Replaces the unmatched candidates of ``sync_folder``, keeping other folders' ones.
+
+        Identification runs once per sync folder; replacing the whole table would leave
+        only the last folder's candidates.
+        """
         try:
             from nosteam2steam.user_state import get_user_state_db
 
-            get_user_state_db().save_unmatched_candidates(candidates)
-            logger.info(f"Recorded {len(candidates)} unmatched candidate titles to UserStateDatabase")
+            db = get_user_state_db()
+            root = os.path.normcase(os.path.normpath(sync_folder)) + os.sep
+            kept = [
+                c for c in db.get_unmatched_candidates()
+                if not os.path.normcase(os.path.normpath(str(c.get("folder_path", "")))).startswith(root)
+            ]
+            db.save_unmatched_candidates(kept + candidates)
+            if candidates:
+                logger.info(f"Recorded {len(candidates)} unmatched candidate titles to UserStateDatabase")
         except Exception as e:
             logger.debug(f"Could not save unmatched candidates to SQLite: {e}")

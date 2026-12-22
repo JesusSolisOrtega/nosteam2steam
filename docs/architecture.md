@@ -196,9 +196,9 @@ The executable is then chosen in one of two ways:
 
 ### 2.6 Unmatched Candidate Cataloging and Guided Manual Registration
 
-A folder whose executables match no catalog entry is still registered as a game under its folder name, with the executable ranked best against that name and no save paths (§2.7, step 6). The unmatched catalog only receives folders the cascade could not resolve at all: `nosteam2steam.identification.matcher.GameMatcher` then inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides).
+A folder whose executables match no catalog entry is not registered automatically: a wrong guess would create a Steam shortcut, with Proton configured, that the user never confirmed. `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides), and offers the folder in the manual addition assistant. Folders of games already registered, by the user or by older versions that registered unknown games, are not offered again.
 
-Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3` (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
+Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3`, replacing only the candidates of the sync folder just scanned (identification runs once per sync folder, and a folder that no longer has candidates has its old ones cleared) (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
 ```json
 [
   {
@@ -223,8 +223,7 @@ To eliminate redundant directory walks and fragmented execution phases, `nosteam
 3. **Platform Authoritative Resolution:** Scans the memoized item list for explicit platform configurations (Steam, GOG, emulator metadata), with the name fallback of §2.3.
 4. **Catalog Executable Resolution:** Candidate executables are looked up in `manifest.sqlite3` in batch: GBM process names (`get_xml_game_names`), Ludusavi executable names (`get_by_exes`) and launch paths (§2.9), then the bundled Java runtime.
 5. **Title Resolution:** an exact catalog title equal to the folder name (raw or cleaned of release tags), then fuzzy matching: words of the folder and executable names fetch candidates (`get_fuzzy_matches_by_tokens`, ranked by shared words), and each candidate is scored against the *whole* titles (§2.4).
-6. **Unknown Game:** with executables but no catalog match, the folder is registered under its own name with the best-ranked executable and no save paths.
-7. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
+6. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
 
 ### 2.8 Lutris Provider Early-Exit Optimization
 
@@ -249,7 +248,7 @@ Running the cascade on a real library (folders from stores, GOG installers and d
 
 | Folder | Problem | Behavior now |
 | :--- | :--- | :--- |
-| `Menace from the Deep` | the word `deep` alone matched *7th Deep* | unknown game under its own name |
+| `Menace from the Deep` | the word `deep` alone matched *7th Deep* | offered for manual addition |
 | `Space Haven` | app ID `3928990` not in the catalog: identified without save paths, GBM config or catalog ID (backups found the paths later by name) | found by title |
 | `Baten Kaitos I & II HD Remaster` | folder-name words never used to find candidates: no catalog match | exact title match |
 | `Emberward.v1.0` | release tag in the folder name; executable path lowercased (did not exist on disk, so no shortcut) | release tags removed; real casing kept |

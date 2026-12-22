@@ -237,11 +237,8 @@ class TestIdentificationComponents(unittest.TestCase):
             resolver = CandidateResolver(repository=self.repo, sync_folder=str(sync_dir))
             match = resolver.resolve("My Custom RPG", str(game_dir))
 
-            self.assertIsNotNone(match)
-            assert match is not None
-            # Must keep legitimate folder name instead of false matching random catalog titles
-            self.assertEqual(match["game_name"], "My Custom RPG")
-            self.assertEqual(match["steam_id"], "")
+            # Must not false-match random catalog titles: the folder is left to the user.
+            self.assertIsNone(match)
 
     def test_download_file_ttl_freshness(self):
         from unittest.mock import patch
@@ -497,6 +494,9 @@ class TestIdentificationComponents(unittest.TestCase):
             (g3 / "mystery.exe").write_bytes(b"mock")
             (g3 / "unins000.exe").write_bytes(b"mock")
 
+            from nosteam2steam.user_state import get_user_state_db
+
+            get_user_state_db().save_unmatched_candidates([])
             matcher = GameMatcher(sync_folder=str(sync_dir), indexes=self.mock_indexes)
             results = matcher.associate_exes_with_ids()
 
@@ -504,8 +504,11 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertEqual(results["Hades"]["steam_id"], "1145360")
             self.assertIn("Dead Cells", results)
             self.assertEqual(results["Dead Cells"]["game_name"], "Dead Cells")
-            self.assertIn("Indie Mystery Game", results)
-            self.assertEqual(results["Indie Mystery Game"]["steam_id"], "")
+            # Unknown to the catalog: offered in the manual addition assistant instead.
+            self.assertNotIn("Indie Mystery Game", results)
+            candidates = get_user_state_db().get_unmatched_candidates()
+            self.assertEqual([c["folder_name"] for c in candidates], ["Indie Mystery Game"])
+            self.assertEqual(candidates[0]["exe_path"], str(g3 / "mystery.exe"))
 
     def test_extract_unmatched_from_items(self):
         items = [
@@ -707,13 +710,15 @@ class TestIdentificationRegressions(unittest.TestCase):
         )
 
     def test_single_shared_word_does_not_pick_another_game(self):
-        _touch(self.sync / "Menace from the Deep" / "Menace from the Deep.exe")
-        _touch(self.sync / "Menace from the Deep" / "UnityCrashHandler64.exe")
-        match = self._resolve("Menace from the Deep")
-        assert match is not None
-        self.assertEqual(match["game_name"], "Menace from the Deep")
-        self.assertEqual(match["files"], {})
-        self.assertTrue(match["exe_path"].endswith("Menace from the Deep.exe"))
+        folder = self.sync / "Menace from the Deep"
+        exe = _touch(folder / "Menace from the Deep.exe")
+        _touch(folder / "UnityCrashHandler64.exe")
+        self.assertIsNone(self._resolve(folder.name))
+        matcher = GameMatcher(sync_folder=str(self.sync), indexes=self.repo)
+        _, match, candidate = matcher._resolve_single_folder(folder.name, str(folder))
+        self.assertIsNone(match)
+        assert candidate is not None
+        self.assertEqual(candidate["all_exes"], [str(exe)])
 
     def test_folder_with_release_tag_matches_and_keeps_real_casing(self):
         exe = _touch(self.sync / "Emberward.v1.0" / "Emberward.v1.0" / "Emberward.exe")
@@ -814,3 +819,52 @@ class TestLaunchPathSelection(unittest.TestCase):
             with patch.object(paths, "supports_vulkan", side_effect=AssertionError("vulkaninfo was run")), \
                     patch.object(paths, "is_64bit_system", return_value=True):
                 self.assertEqual(paths.select_best_path("game_x86.exe", tmp_dir), str(x64))
+
+
+class TestUnmatchedCandidates(unittest.TestCase):
+    def setUp(self):
+        from nosteam2steam.user_state import get_user_state_db
+
+        self.db = get_user_state_db()
+        self.db.save_unmatched_candidates([])
+        self.db.save_installed_games({})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.db.save_unmatched_candidates([])
+        self.db.save_installed_games({})
+        self.tmp.cleanup()
+
+    def _scan(self, sync: Path):
+        GameMatcher(sync_folder=str(sync), indexes=_catalog_repo()).associate_exes_with_ids()
+        return sorted(c["folder_name"] for c in self.db.get_unmatched_candidates())
+
+    def test_each_sync_folder_keeps_its_own_candidates(self):
+        internal, sd_card = self.root / "Games", self.root / "SD"
+        _touch(internal / "Unknown One" / "one.exe")
+        _touch(sd_card / "Unknown Two" / "two.exe")
+        self._scan(internal)
+        self.assertEqual(self._scan(sd_card), ["Unknown One", "Unknown Two"])
+
+    def test_candidates_of_removed_folders_are_cleared(self):
+        sync = self.root / "Games"
+        exe = _touch(sync / "Unknown One" / "one.exe")
+        self.assertEqual(self._scan(sync), ["Unknown One"])
+        exe.unlink()
+        self.assertEqual(self._scan(sync), [])
+
+    def test_registered_games_are_not_offered_again(self):
+        sync = self.root / "Games"
+        exe = _touch(sync / "Old Unknown" / "old.exe")
+        self.db.save_installed_games({"Old Unknown": {"name": "Old Unknown", "exe_path": str(exe)}})
+        self.assertEqual(self._scan(sync), [])
+
+    def test_user_selected_game_with_its_executable_at_the_top_is_excluded(self):
+        excluded = GameDataManager.get_excluded_folders(
+            "/Games", {"Hades": {"user_selected": True, "exe_path": "/Games/Hades/Hades.exe"}}
+        )
+        self.assertEqual(excluded, {"hades"})
+        self.assertEqual(
+            GameDataManager.get_excluded_folders("/Games", {"X": {"exe_path": "/Games/loose.exe"}}), set()
+        )

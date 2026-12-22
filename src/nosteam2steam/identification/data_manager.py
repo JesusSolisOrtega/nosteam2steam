@@ -96,10 +96,10 @@ class GameDataManager:
         for data in user_selected_games.values():
             if "exe_path" in data:
                 exe_path = os.path.normcase(os.path.normpath(data["exe_path"]))
-                if exe_path.startswith(sync_folder_normalized):
+                if exe_path.startswith(sync_folder_normalized + os.sep):
                     rel_path = os.path.relpath(os.path.dirname(exe_path), sync_folder_normalized)
-                    if os.sep not in rel_path:
-                        continue
+                    if rel_path in ("", os.curdir):
+                        continue  # executable directly in the sync folder: no game folder to skip
                     top_subfolder = rel_path.split(os.sep)[0]
                     excluded.add(top_subfolder.lower())
 

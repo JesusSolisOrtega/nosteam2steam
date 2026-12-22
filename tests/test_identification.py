@@ -507,6 +507,22 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertEqual(entry["game_name"], "Aces and Adventures")
             repo.close()
 
+    def test_remote_manifest_newer_than_the_local_copy_is_downloaded(self):
+        import calendar
+
+        from nosteam2steam.identification.manifests import _is_remote_unchanged
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            local = Path(tmp_dir) / "manifest.yaml"
+            local.write_text("old", encoding="utf-8")
+            saved = calendar.timegm((2026, 12, 7, 9, 0, 0))  # a Monday
+            os.utime(local, (saved, saved))
+
+            # Compared as text, "Fri, ..." sorted before "Mon ..." and this looked unchanged.
+            self.assertFalse(_is_remote_unchanged(str(local), "Fri, 11 Dec 2026 10:00:00 GMT", None))
+            self.assertTrue(_is_remote_unchanged(str(local), "Sun, 06 Dec 2026 10:00:00 GMT", None))
+            self.assertFalse(_is_remote_unchanged(str(local), "not a date", None))
+
     def test_add_files_to_user_selected_enrichment(self):
         from unittest.mock import MagicMock
 

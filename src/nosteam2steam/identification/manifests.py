@@ -1,6 +1,7 @@
 """Ludusavi and Game Backup Monitor manifest download and indexing subsystem."""
 
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 import json
 import logging
 import os
@@ -43,17 +44,31 @@ def _is_etag_matched(destination: str, remote_etag: str) -> bool:
     return remote_etag == local_etag
 
 
+def _parse_http_date(value: Optional[str]) -> Optional[float]:
+    """Timestamp of an HTTP date header, or None when missing or malformed.
+
+    The header used to be compared as text with ``time.ctime()`` of the local file, which
+    orders by weekday name: a newer remote file dated on a Friday looked older than a local
+    copy saved on a Monday. (The manifest servers currently send only an ETag.)
+    """
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def _is_remote_unchanged(
     destination: str, remote_last_modified: Optional[str], remote_etag: Optional[str]
 ) -> bool:
     if not os.path.exists(destination):
         return False
 
-    if remote_last_modified:
-        local_last_modified = time.ctime(os.path.getmtime(destination))
-        if remote_last_modified <= local_last_modified:
-            logger.info(f"File {destination} has not changed (Last-Modified).")
-            return True
+    remote_mtime = _parse_http_date(remote_last_modified)
+    if remote_mtime is not None and remote_mtime <= os.path.getmtime(destination):
+        logger.info(f"File {destination} has not changed (Last-Modified).")
+        return True
 
     if remote_etag and _is_etag_matched(destination, remote_etag):
         logger.info(f"File {destination} has not changed (ETag).")

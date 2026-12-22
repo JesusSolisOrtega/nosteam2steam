@@ -408,6 +408,105 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertIn("deadcells.exe", repo["yaml_by_exe"])
             self.assertEqual(repo.get("yaml_by_steam_id")["588650"]["game_name"], "Dead Cells")
 
+    def test_ludusavi_alias_entries_resolve_to_the_game_they_name(self):
+        import yaml
+
+        from nosteam2steam.identification.manifest_compiler import manifest_db_is_current
+        from nosteam2steam.identification.manifest_db import build_manifest_database
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = Path(tmp_dir)
+            yaml_path = temp_path / "manifest.yaml"
+            xml_path = temp_path / "GBM_Official.xml"
+            # The manifest lists alternative titles as entries holding only ``alias``.
+            sample_yaml = {
+                "Aces": {"alias": "Aces and Adventures"},
+                "Aces and Adventures": {
+                    "files": {"<winLocalAppDataLow>/Triple.B.Titles/Aces and Adventures": {}},
+                    "steam": {"id": 1317860},
+                },
+                "Baldur's Gate III": {"alias": "Baldur's Gate 3"},
+                "BG 3": {"alias": "Baldur's Gate III"},
+                "Baldur's Gate 3": {
+                    "files": {"<home>/Documents/Larian Studios/Baldur's Gate 3": {}},
+                    "steam": {"id": 1086940},
+                },
+                "Loop A": {"alias": "Loop B"},
+                "Loop B": {"alias": "Loop A"},
+            }
+            yaml_path.write_text(yaml.dump(sample_yaml), encoding="utf-8")
+            xml_path.write_text(
+                "<gbm><Game><Name>Baldur's Gate III</Name><ProcessName>bg3</ProcessName>"
+                "<Path>%USERPROFILE%\\Documents\\Larian Studios\\Baldur's Gate 3</Path>"
+                "<FolderSave>true</FolderSave></Game></gbm>",
+                encoding="utf-8",
+            )
+            build_manifest_database(str(temp_path / "manifest.sqlite3"), str(yaml_path), str(xml_path))
+            self.assertTrue(manifest_db_is_current(str(temp_path / "manifest.sqlite3")))
+            repo = ManifestRepository(index_dir=str(temp_path))
+
+            for title in ("Aces", "aces and adventures"):
+                entry = repo.get_by_name(title)
+                assert entry is not None
+                self.assertEqual(entry["game_name"], "Aces and Adventures")
+                self.assertEqual(entry["steam_id"], "1317860")
+                self.assertTrue(entry["files"])
+
+            for title in ("Baldur's Gate III", "BG 3", "Baldur's Gate 3"):
+                entry = repo.get_by_name(title)
+                assert entry is not None
+                self.assertEqual(entry["game_name"], "Baldur's Gate 3")
+                self.assertTrue(entry["files"])
+                # The GBM entry is named like the alias; it belongs to the same game.
+                assert entry["gbm_config"] is not None
+                self.assertEqual(entry["gbm_config"]["original_name"], "Baldur's Gate III")
+
+            entry = repo.get_by_exe("bg3.exe")
+            assert entry is not None
+            self.assertEqual(entry["game_name"], "Baldur's Gate 3")
+            # A cycle of aliases has no game to point to: the entries stay as they are.
+            self.assertIsNotNone(repo.get_by_name("Loop A"))
+            repo.close()
+
+    def test_manifest_database_from_an_older_version_is_rebuilt(self):
+        import sqlite3
+        from unittest.mock import patch
+
+        import yaml
+
+        from nosteam2steam.identification.manifest_compiler import manifest_db_is_current
+        from nosteam2steam.identification.manifest_db import build_manifest_database
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            temp_path = Path(tmp_dir)
+            yaml_path = temp_path / "manifest.yaml"
+            xml_path = temp_path / "GBM_Official.xml"
+            sqlite_path = temp_path / "manifest.sqlite3"
+            yaml_path.write_text(
+                yaml.dump({
+                    "Aces": {"alias": "Aces and Adventures"},
+                    "Aces and Adventures": {"files": {"<home>/aces": {}}, "steam": {"id": 1317860}},
+                }),
+                encoding="utf-8",
+            )
+            build_manifest_database(str(sqlite_path), str(yaml_path), str(xml_path))
+            conn = sqlite3.connect(sqlite_path)
+            conn.execute("PRAGMA user_version = 0")
+            conn.commit()
+            conn.close()
+            self.assertFalse(manifest_db_is_current(str(sqlite_path)))
+
+            # The manifests did not change, so only the version tells that it is stale.
+            with patch("nosteam2steam.identification.manifests.YAML_FILE", str(yaml_path)), patch(
+                "nosteam2steam.identification.manifests.XML_FILE", str(xml_path)
+            ):
+                repo = ManifestRepository(index_dir=str(temp_path))
+            self.assertTrue(manifest_db_is_current(str(sqlite_path)))
+            entry = repo.get_by_name("Aces")
+            assert entry is not None
+            self.assertEqual(entry["game_name"], "Aces and Adventures")
+            repo.close()
+
     def test_add_files_to_user_selected_enrichment(self):
         from unittest.mock import MagicMock
 

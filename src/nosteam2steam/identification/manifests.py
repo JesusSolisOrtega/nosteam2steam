@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from nosteam2steam.config import INDEX_DIR, XML_FILE, XML_URL, YAML_FILE, YAML_URL
+from nosteam2steam.identification.manifest_compiler import manifest_db_is_current
 from nosteam2steam.identification.manifest_db import (
     GenericLazyMapping,
     InstallDirMapping,
@@ -124,7 +125,7 @@ def create_or_update_indexes(load_repository: bool = True) -> Dict[str, Any]:
         xml_changed = xml_future.result()
         yaml_changed = yaml_future.result()
 
-    needs_sqlite = xml_changed or yaml_changed or not os.path.exists(sqlite_path)
+    needs_sqlite = xml_changed or yaml_changed or not manifest_db_is_current(sqlite_path)
     if needs_sqlite and os.path.exists(YAML_FILE):
         try:
             build_manifest_database(sqlite_path, YAML_FILE, XML_FILE)
@@ -269,6 +270,12 @@ class ManifestRepository:
 
         sqlite_path = os.path.join(self.index_dir, "manifest.sqlite3")
         if os.path.exists(sqlite_path):
+            if not manifest_db_is_current(sqlite_path) and os.path.exists(YAML_FILE):
+                logger.info("Manifest database was built by an older version; rebuilding it.")
+                try:
+                    build_manifest_database(sqlite_path, YAML_FILE, XML_FILE)
+                except Exception as e:
+                    logger.error(f"Error compiling SQLite manifest database: {e}")
             self._init_sqlite(sqlite_path)
             return
 

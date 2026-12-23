@@ -59,6 +59,23 @@ class TestGrid(unittest.TestCase):
         self.assertEqual(appid, "367520")
 
     @patch("requests.Session.get")
+    def test_search_steam_app_id_needs_the_same_title(self, mock_get):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "items": [
+                {"id": 1030300, "name": "Hollow Knight: Silksong"},
+                {"id": 598190, "name": "Hollow Knight - Official Soundtrack"},
+                {"id": 367520, "name": "Hollow Knight"},
+            ]
+        }
+        mock_get.return_value = mock_resp
+        self.assertEqual(search_steam_app_id("Hollow Knight"), "367520")
+
+        mock_resp.json.return_value = {"items": [{"id": 2146170, "name": "Baten Kaitos I & II HD Remaster"}]}
+        self.assertIsNone(search_steam_app_id("Baten Kaitos"))
+
+    @patch("requests.Session.get")
     def test_search_steam_app_id_not_found(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200

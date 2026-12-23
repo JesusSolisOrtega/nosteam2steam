@@ -108,8 +108,21 @@ def download_image(url: str, path: str) -> bool:
     return False
 
 
+# Store search results compared with the title; 95 is the same title spelled with
+# other spacing or punctuation ("DeadCells", "Dead Cells").
+STORE_SEARCH_RESULTS_CHECKED = 5
+STORE_TITLE_MIN_SCORE = 95
+
+
 def search_steam_app_id(game_name: str) -> Optional[str]:
-    """Resolves Steam AppID using public Steam Store search API."""
+    """Resolves Steam AppID using public Steam Store search API.
+
+    Only a result with the same title is taken: the first result can be another game
+    ("Hollow Knight: Silksong"), a remaster or a soundtrack, and its artwork would replace
+    the right one from Lutris.
+    """
+    from nosteam2steam.identification.heuristics import simple_match_score
+
     if not game_name:
         return None
     cache_key = f"steam-search:{game_name.lower()}"
@@ -120,9 +133,9 @@ def search_steam_app_id(game_name: str) -> Optional[str]:
         response = _session().get(url, timeout=5)
         if response.status_code == 200:
             data = response.json()
-            items = data.get("items", [])
-            if items:
-                return str(items[0]["id"])
+            for item in data.get("items", [])[:STORE_SEARCH_RESULTS_CHECKED]:
+                if simple_match_score(game_name, str(item.get("name", ""))) >= STORE_TITLE_MIN_SCORE:
+                    return str(item["id"])
             miss_cache.add(cache_key)
     except Exception as e:
         logger.debug(f"Error querying Steam Store search for {game_name}: {e}")

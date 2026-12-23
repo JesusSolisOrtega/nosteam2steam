@@ -863,6 +863,23 @@ class TestIdentificationRegressions(unittest.TestCase):
         self.assertEqual(match["exe_path"], str(exe))
         self.assertTrue(os.path.exists(match["exe_path"]))
 
+    def test_app_id_in_an_emulator_config_next_to_a_deep_executable(self):
+        folder = self.sync / "HQ Repack"
+        binaries = folder / "HQGame" / "Binaries" / "Win64"
+        exe = _touch(binaries / "HQGame-Win64-Shipping.exe")
+        (binaries / "steam_emu.ini").write_text("[Settings]\nAppId=333\n")
+        match = PlatformResolver(repository=self.repo).resolve(folder.name, str(folder))
+        assert match is not None
+        self.assertEqual((match["game_name"], match["steam_id"], match["exe_path"]), ("Hero Quest", "333", str(exe)))
+
+    def test_deep_config_files_away_from_executables_or_too_large_are_not_read(self):
+        folder = self.sync / "Other Repack"
+        _touch(folder / "Game" / "Binaries" / "Win64" / "Other.exe")
+        (folder / "Game" / "Content" / "Config" / "Sub").mkdir(parents=True)
+        (folder / "Game" / "Content" / "Config" / "Sub" / "steam_emu.ini").write_text("AppId=333\n")
+        (folder / "Game" / "Binaries" / "Win64" / "data.json").write_text('{"appid": 333, "x": "' + "a" * 1024 * 1024 + '"}')
+        self.assertIsNone(PlatformResolver(repository=self.repo).resolve(folder.name, str(folder)))
+
     def test_nested_launch_path_is_looked_up_relative_to_the_install_folder(self):
         exe = _touch(self.sync / "Release Folder" / "Binaries" / "Win64" / "HQ.exe")
         match = self._resolve("Release Folder")

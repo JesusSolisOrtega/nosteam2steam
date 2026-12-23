@@ -27,6 +27,10 @@ STEAM_PATTERNS = [
 # would name every such game "Spacewar".
 PLACEHOLDER_STEAM_APPIDS = frozenset({"480"})
 
+# Config files searched for an App ID; larger files are game data, not configuration.
+_CONFIG_EXTENSIONS = (".ini", ".txt", ".cfg", ".json")
+_MAX_CONFIG_SIZE = 1024 * 1024
+
 
 class PlatformDetector:
     """Detects platform-specific metadata files (steam_appid.txt, goggame-*.info, emulator configs)."""
@@ -55,7 +59,30 @@ class PlatformDetector:
             path_str = str(item.get("path", ""))
             name_lower = os.path.basename(path_str).lower()
 
-            if name_lower.endswith((".ini", ".txt", ".cfg", ".json")):
+            if name_lower.endswith(_CONFIG_EXTENSIONS):
+                if info := PlatformDetector.handle_steam_pattern_detection(path_str):
+                    return info
+        return None
+
+    @staticmethod
+    def _detect_config_pattern_next_to_executables(items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """App ID patterns in config files deeper than the shallow pass, next to an executable.
+
+        Steam emulator configs (``steam_emu.ini``...) sit next to the game's executable,
+        which in Unreal games is three levels down (``<Game>/Binaries/Win64``). The first
+        versions read every config file at any depth; only folders holding an executable
+        are read here.
+        """
+        exe_dirs = {
+            os.path.dirname(str(item.get("path", "")))
+            for item in items
+            if item.get("type") == "file" and str(item.get("path", "")).lower().endswith(".exe")
+        }
+        for item in items:
+            if item.get("type") != "file" or int(item.get("depth", 0)) <= 2:
+                continue
+            path_str = str(item.get("path", ""))
+            if os.path.dirname(path_str) in exe_dirs and path_str.lower().endswith(_CONFIG_EXTENSIONS):
                 if info := PlatformDetector.handle_steam_pattern_detection(path_str):
                     return info
         return None
@@ -66,6 +93,7 @@ class PlatformDetector:
         return (
             PlatformDetector._detect_explicit_manifest(items)
             or PlatformDetector._detect_shallow_config_pattern(items)
+            or PlatformDetector._detect_config_pattern_next_to_executables(items)
         )
 
     @staticmethod
@@ -127,6 +155,8 @@ class PlatformDetector:
     @staticmethod
     def handle_steam_pattern_detection(file_path: str) -> Optional[Dict[str, Any]]:
         try:
+            if os.path.getsize(file_path) > _MAX_CONFIG_SIZE:
+                return None
             content = ""
             for enc in ("utf-8", "latin-1"):
                 try:

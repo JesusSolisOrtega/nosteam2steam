@@ -109,13 +109,83 @@ class TestManualAdder(unittest.TestCase):
             from nosteam2steam.user_state import UserStateDatabase
 
             db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
-            success = manual_add_game(db)
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                success = manual_add_game(db)
             self.assertTrue(success)
 
             data = db.get_installed_games()
             self.assertIn("SubFolder", data)
             self.assertTrue(data["SubFolder"]["user_selected"])
             self.assertEqual(data["SubFolder"]["files"], {"saves": ["AppData/save.dat"]})
+
+    def _add_by_hand(self, db, sync_dir, exe_path, title):
+        with patch("nosteam2steam.identification.manual_adder.ui") as mock_ui, patch(
+            "nosteam2steam.identification.manual_adder.search_lutris_games", return_value=[]
+        ), patch("nosteam2steam.identification.manual_adder.ManifestRepository") as mock_repo_cls, patch(
+            "nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[str(sync_dir)]
+        ):
+            mock_ui.select_path.return_value = str(exe_path)
+            mock_ui.show_entry.return_value = title
+            mock_ui.ask_question.return_value = False
+            mock_repo_cls.return_value.get_by_name.return_value = None
+            mock_repo_cls.return_value.get_by_exe.return_value = None
+            self.assertTrue(manual_add_game(db))
+
+    def test_manual_games_are_stored_under_their_install_folder(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            exes = {}
+            for game in ("AlphaGame", "BetaGame"):
+                binaries = sync_dir / game / game / "Binaries" / "Win64"
+                binaries.mkdir(parents=True)
+                exes[game] = binaries / f"{game}-Win64-Shipping.exe"
+                exes[game].touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            self._add_by_hand(db, sync_dir, exes["AlphaGame"], "Alpha Game")
+            self._add_by_hand(db, sync_dir, exes["BetaGame"], "Beta Game")
+
+            # Both were stored as "Win64", the second replacing the first.
+            data = db.get_installed_games()
+            self.assertEqual(data["AlphaGame"]["exe_path"], str(exes["AlphaGame"]))
+            self.assertEqual(data["BetaGame"]["exe_path"], str(exes["BetaGame"]))
+            self.assertNotIn("Win64", data)
+
+    def test_game_folder_key_outside_the_sync_folders_skips_binaries_folders(self):
+        from nosteam2steam.identification.manual_adder import game_folder_key
+
+        self.assertEqual(game_folder_key("/mnt/disk/Witcher3/bin/x64/witcher3.exe", ["/home/u/Games"]), "Witcher3")
+        self.assertEqual(game_folder_key("/mnt/disk/Hades/Hades.exe", []), "Hades")
+        # The innermost sync folder decides.
+        self.assertEqual(
+            game_folder_key("/home/u/Games/Heroic/Hades/x64/Hades.exe", ["/home/u/Games", "/home/u/Games/Heroic"]),
+            "Hades",
+        )
+
+    def test_two_games_added_by_hand_from_one_folder_are_both_kept(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            collection = sync_dir / "Collection"
+            collection.mkdir(parents=True)
+            first, second, fixed = (collection / f"{n}.exe" for n in ("first", "second", "second_x64"))
+            for exe in (first, second, fixed):
+                exe.touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            self._add_by_hand(db, sync_dir, first, "First Game")
+            self._add_by_hand(db, sync_dir, second, "Second Game")
+            # Adding the same game again with another executable corrects it.
+            self._add_by_hand(db, sync_dir, fixed, "Second Game")
+
+            data = db.get_installed_games()
+            self.assertEqual(data["Collection"]["exe_path"], str(first))
+            self.assertEqual(data["Collection"]["name"], "First Game")
+            self.assertEqual(data["Collection (Second Game)"]["exe_path"], str(fixed))
+            self.assertEqual(len(data), 2)
 
     def test_load_unmatched_candidates(self):
         from pathlib import Path
@@ -171,7 +241,8 @@ class TestManualAdder(unittest.TestCase):
             mock_repo.get_by_exe.return_value = None
             mock_repo_cls.return_value = mock_repo
 
-            success = manual_add_game(db)
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                success = manual_add_game(db)
             self.assertTrue(success)
 
             # Verify the selected candidate was removed

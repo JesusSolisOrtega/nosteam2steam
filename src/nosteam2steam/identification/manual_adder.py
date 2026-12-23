@@ -9,6 +9,7 @@ from nosteam2steam import ui
 from nosteam2steam.config import INDEX_DIR
 from nosteam2steam.i18n import _
 from nosteam2steam.identification.data_manager import GameDataManager
+from nosteam2steam.identification.folders import load_sync_folders
 from nosteam2steam.identification.heuristics import (
     GENERIC_NAMES,
     PREFIXES,
@@ -27,6 +28,65 @@ if TYPE_CHECKING:
     from nosteam2steam.user_state import UserStateDatabase
 
 logger = logging.getLogger(__name__)
+
+
+# Folders inside a game's install folder that hold its executables.
+_EXECUTABLE_SUBDIRS = frozenset({
+    "amd64", "bin", "bin32", "bin64", "binaries", "release", "retail", "shipping",
+    "win32", "win64", "windows", "x64", "x86", "x86_64",
+})
+
+
+def game_folder_key(exe_file: str, sync_folders: Optional[List[str]] = None) -> str:
+    """The name of the install folder of ``exe_file``, which a manual game is stored under.
+
+    Identification stores games under the name of their top-level folder in a sync folder,
+    and that name is also the ``install_dir`` from which save paths with ``<base>`` are
+    resolved (the executable's ancestor of that name). The executable's own folder was
+    used instead: every Unreal game was stored as ``Win64``, each manual addition replaced
+    the previous one, and ``<base>`` was the binaries folder. Outside the sync folders the
+    nearest ancestor that is not a binaries folder (``bin``, ``x64``...) is used.
+    """
+    exe_dir = Path(os.path.abspath(exe_file)).parent
+    roots = sorted(
+        (Path(os.path.abspath(os.path.expanduser(f))) for f in (sync_folders or [])),
+        key=lambda r: len(r.parts),
+        reverse=True,  # the innermost sync folder holds the game folder
+    )
+    for root in roots:
+        try:
+            rel = exe_dir.relative_to(root)
+        except ValueError:
+            continue
+        if rel.parts:
+            return rel.parts[0]
+    for folder in (exe_dir, *exe_dir.parents):
+        if folder.name and folder.name.lower() not in _EXECUTABLE_SUBDIRS:
+            return folder.name
+    return exe_dir.name or Path(exe_file).stem
+
+
+def _unique_game_key(
+    key: str, exe_path: str, game_name: str, games: Dict[str, Dict[str, Any]]
+) -> str:
+    """``key``, unless another game added by hand is stored under it.
+
+    An entry of the same game, or one identified automatically, is replaced: the user is
+    correcting it. Two different games added by hand from one folder (a compilation) keep
+    both entries.
+    """
+    candidate, n = key, 1
+    while True:
+        current = games.get(candidate)
+        if (
+            current is None
+            or not current.get("user_selected")
+            or current.get("exe_path") == exe_path
+            or current.get("name") == game_name
+        ):
+            return candidate
+        n += 1
+        candidate = f"{key} ({game_name})" if n == 2 else f"{key} ({game_name} {n})"
 
 
 def search_lutris_games(query_name: str) -> List[Dict[str, Any]]:
@@ -155,23 +215,24 @@ def manual_add_game(db: Optional[UserStateDatabase] = None) -> bool:
 
     formatted_meta = format_lutris_game_data(chosen_game, fallback_name=user_search_term)
     game_name = formatted_meta["name"]
-    game_folder = Path(exe_file).parent.name
+    exe_path = os.path.abspath(exe_file)
 
     files, gbm_config = _load_save_manifest_metadata(game_name, Path(exe_file).name)
 
     entry_data: Dict[str, Any] = {
         **formatted_meta,
-        "exe_path": os.path.abspath(exe_file),
+        "exe_path": exe_path,
         "files": files,
         "user_selected": True,
     }
     if gbm_config:
         entry_data["gbm_config"] = gbm_config
 
-    new_entry = {game_folder: entry_data}
-
     manager = GameDataManager(db)
-    manager.update_data(new_entry)
+    game_folder = _unique_game_key(
+        game_folder_key(exe_path, load_sync_folders()), exe_path, game_name, manager.get_current_data()
+    )
+    manager.update_data({game_folder: entry_data})
     manager.save_data()
     logger.info(f"Successfully recorded manual game entry: {game_name}")
 
@@ -202,6 +263,7 @@ __all__ = [
     "PREFIXES",
     "SUFFIXES",
     "clean_executable_name",
+    "game_folder_key",
     "manual_add_game",
     "search_lutris_games",
 ]

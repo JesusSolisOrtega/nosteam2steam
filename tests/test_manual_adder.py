@@ -100,6 +100,8 @@ class TestManualAdder(unittest.TestCase):
             mock_ui.select_path.return_value = exe_path
             mock_ui.show_entry.return_value = "SubFolder"
             mock_search.return_value = []
+            # No match: the title is registered without catalog data.
+            mock_ui.show_menu.return_value = "register"
             mock_ui.ask_question.return_value = False
 
             mock_repo = MagicMock()
@@ -126,6 +128,7 @@ class TestManualAdder(unittest.TestCase):
         ):
             mock_ui.select_path.return_value = str(exe_path)
             mock_ui.show_entry.return_value = title
+            mock_ui.show_menu.return_value = "register"
             mock_ui.ask_question.return_value = False
             mock_repo_cls.return_value.get_by_name.return_value = None
             mock_repo_cls.return_value.get_by_exe.return_value = None
@@ -187,6 +190,125 @@ class TestManualAdder(unittest.TestCase):
             self.assertEqual(data["Collection (Second Game)"]["exe_path"], str(fixed))
             self.assertEqual(len(data), 2)
 
+    def test_title_search_variants_split_digits_and_drop_sequel_numbers(self):
+        from nosteam2steam.identification.manual_adder import title_search_variants
+
+        self.assertEqual(
+            title_search_variants("Witcher3", "/g/Witcher3/bin/x64/witcher3.exe"), ["Witcher3", "Witcher 3", "Witcher"]
+        )
+        self.assertEqual(
+            title_search_variants("Final Fantasy VII", "/g/FF7/FF7_Launcher.exe"),
+            ["Final Fantasy VII", "FF7", "FF 7", "Final Fantasy"],
+        )
+        # The detected title is searched too; capitals that are not a numeral stay.
+        self.assertEqual(title_search_variants("MAX", "/g/MAX/max.exe", "M.A.X."), ["MAX", "M.A.X."])
+        self.assertEqual(title_search_variants("Ys", "/g/Ys/ys.exe"), ["Ys"])
+
+    def test_results_with_the_detected_store_id_or_the_closest_title_come_first(self):
+        from nosteam2steam.identification.manual_adder import rank_lutris_results
+
+        # Lutris finds nothing for "Darksiders 3": these come from searching "Darksiders".
+        results = [
+            {"name": "Darksiders", "slug": "darksiders"},
+            {"name": "Darksiders 4", "slug": "darksiders-4"},
+            {"name": "Darksiders Genesis", "slug": "darksiders-genesis"},
+            {"name": "Darksiders III", "slug": "darksiders-iii"},
+            {"name": "Darksiders III", "slug": "darksiders-iii"},  # found by two queries
+        ]
+        ranked = rank_lutris_results(results, ["Darksiders 3", "", "Darksiders3"])
+        self.assertEqual(
+            [r["slug"] for r in ranked], ["darksiders-iii", "darksiders", "darksiders-4", "darksiders-genesis"]
+        )
+
+        with_ids = [
+            {"name": "Hades", "slug": "hades", "provider_games": [{"service": "steam", "slug": "1145360"}]},
+            {"name": "Hades II", "slug": "hades-ii", "provider_games": [{"service": "steam", "slug": "1145350"}]},
+        ]
+        ranked = rank_lutris_results(with_ids, ["Hades"], {"steam": "1145350"})
+        self.assertEqual(ranked[0]["slug"], "hades-ii")
+
+    def test_title_hints_come_from_the_game_files(self):
+        import json
+
+        from nosteam2steam.identification.manual_adder import detect_title_hints
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            gog = Path(tmp_dir) / "GogGame"
+            gog.mkdir()
+            (gog / "goggame-1207658691.info").write_text(
+                json.dumps({"gameId": "1207658691", "rootGameId": "1207658691", "name": "Unreal Tournament 2004"})
+            )
+            self.assertEqual(
+                detect_title_hints(str(gog / "UT2004.exe"), str(gog)),
+                {"gog_id": "1207658691", "title": "Unreal Tournament 2004"},
+            )
+
+            unity = Path(tmp_dir) / "UnityGame"
+            (unity / "hk_Data").mkdir(parents=True)
+            (unity / "hk_Data" / "app.info").write_text("Team Cherry\nHollow Knight")
+            self.assertEqual(detect_title_hints(str(unity / "hk.exe"), str(unity)), {"title": "Hollow Knight"})
+
+            steam = Path(tmp_dir) / "SteamGame"
+            steam.mkdir()
+            (steam / "steam_appid.txt").write_text("1145360")
+            repo = MagicMock()
+            repo.get_by_steam_id.return_value = {"game_name": "Hades"}
+            self.assertEqual(
+                detect_title_hints(str(steam / "x.exe"), str(steam), repo), {"steam_id": "1145360", "title": "Hades"}
+            )
+            # Valve's test app says nothing about the game.
+            (steam / "steam_appid.txt").write_text("480")
+            self.assertEqual(detect_title_hints(str(steam / "x.exe"), str(steam), repo), {})
+
+    def test_search_another_title_then_choose_a_result(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            game = sync_dir / "D3"
+            game.mkdir(parents=True)
+            exe = game / "D3.exe"
+            exe.touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            def search(query, session=None):
+                if query == "Darksiders":
+                    return [{"name": "Darksiders III", "slug": "darksiders-iii", "year": 2018}]
+                return []
+
+            with patch("nosteam2steam.identification.manual_adder.ui") as mock_ui, patch(
+                "nosteam2steam.identification.manual_adder.search_lutris_games", side_effect=search
+            ) as mock_search, patch("nosteam2steam.identification.manual_adder.ManifestRepository") as mock_repo_cls, patch(
+                "nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[str(sync_dir)]
+            ):
+                mock_ui.select_path.return_value = str(exe)
+                mock_ui.show_entry.side_effect = ["D3", "Darksiders 3"]
+                mock_ui.show_menu.side_effect = ["retry", "1"]
+                mock_ui.ask_question.return_value = False
+                mock_repo_cls.return_value.get_by_name.return_value = None
+                mock_repo_cls.return_value.get_by_exe.return_value = None
+                self.assertTrue(manual_add_game(db))
+
+            # The second title was searched without its number as well.
+            self.assertIn("Darksiders", [c.args[0] for c in mock_search.call_args_list])
+            self.assertEqual(mock_ui.show_entry.call_args_list[1].kwargs["default"], "D3")
+            self.assertEqual(db.get_installed_games()["D3"]["name"], "Darksiders III")
+
+    def test_generic_executable_names_do_not_pick_save_paths(self):
+        from nosteam2steam.identification.manual_adder import _load_save_manifest_metadata
+
+        repo = MagicMock()
+        repo.get_by_name.return_value = None
+        repo.get_by_exe.return_value = {"game_name": "Some Other Game", "files": {"<base>/save": {}}}
+        self.assertEqual(_load_save_manifest_metadata("My Game", "Game.exe", repo), ({}, None))
+        self.assertEqual(_load_save_manifest_metadata("My Game", "javaw.exe", repo), ({}, None))
+        repo.get_by_exe.assert_not_called()
+
+        # The store ID of the chosen game is exact, whatever the title is called.
+        repo.get_by_steam_id.return_value = {"game_name": "Hades", "files": {"<home>/hades": {}}}
+        files, _ = _load_save_manifest_metadata("HADES (2020)", "Hades.exe", repo, {"steam": "1145360"})
+        self.assertEqual(files, {"<home>/hades": {}})
+
     def test_load_unmatched_candidates(self):
         from pathlib import Path
 
@@ -231,7 +353,7 @@ class TestManualAdder(unittest.TestCase):
             db.save_unmatched_candidates(cand_data)
 
             # Menu choice '1' selects the candidate
-            mock_ui.show_menu.side_effect = ["1", None]
+            mock_ui.show_menu.side_effect = ["1", "register"]
             mock_ui.show_entry.return_value = "MyGame"
             mock_search.return_value = []
             mock_ui.ask_question.return_value = False

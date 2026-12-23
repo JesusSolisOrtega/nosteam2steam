@@ -287,13 +287,18 @@ class LutrisDataEnhancer:
         if not lutris_data:
             processed["source"] = "Original"
 
-        return folder, {
+        enhanced: Dict[str, Any] = {
             "name": game_data.get("game_name", ""),
             "exe_path": game_data.get("exe_path", ""),
             "files": game_data.get("files", {}),
-            "user_selected": False,
+            "user_selected": bool(game_data.get("user_selected")),
             **processed,
         }
+        # Found by identification (by executable, store ID or title); backups would
+        # otherwise look it up by the Lutris title, which GBM may spell differently.
+        if game_data.get("gbm_config"):
+            enhanced["gbm_config"] = game_data["gbm_config"]
+        return folder, enhanced
 
     def enhance_with_lutris_data(self) -> Dict[str, Any]:
         enhanced_data = {}

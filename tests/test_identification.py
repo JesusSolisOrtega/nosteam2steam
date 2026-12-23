@@ -671,6 +671,26 @@ class TestIdentificationComponents(unittest.TestCase):
             mock_slug.assert_called_once_with("dead-cells", session=enhancer.session)
             mock_search.assert_not_called()
 
+    def test_lutris_enhancement_keeps_the_gbm_configuration_found_by_identification(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification.lutris import LutrisDataEnhancer
+
+        gbm_config = {"original_name": "Game (GBM title)", "GBM_ID": "x", "windows_path": "%APPDATA%\\Game"}
+        found = {
+            "Game": {
+                "game_name": "Game",
+                "exe_path": "/games/Game/bin/game.exe",
+                "lutris_id": "game",
+                "gbm_config": gbm_config,
+            }
+        }
+        with patch("nosteam2steam.identification.lutris.query_lutris_game_by_slug") as mock_slug:
+            mock_slug.return_value = {"name": "Game: The Lutris Title", "slug": "game"}
+            results = LutrisDataEnhancer(found).enhance_with_lutris_data()
+        # Backups would look the configuration up by the Lutris title and miss it.
+        self.assertEqual(results["Game"]["gbm_config"], gbm_config)
+
 
 
 class TestRobustnessRegressions(unittest.TestCase):

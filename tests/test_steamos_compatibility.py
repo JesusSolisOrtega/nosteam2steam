@@ -49,33 +49,29 @@ class TestSteamOSCompatibility(unittest.TestCase):
                 self.assertEqual(get_proton_version(), "GE-Proton10-1")
 
     def test_proton_official_version_sorting_and_experimental_fallback(self):
-        """Ensure Proton Experimental is prioritized, and falls back to latest numbered Proton (e.g. 9.0 > 8.0)."""
+        """The latest numbered Proton (10.0 > 9.0) is preferred; Experimental is the fallback."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             common_dir = Path(tmp_dir) / "steamapps" / "common"
             common_dir.mkdir(parents=True)
 
-            (common_dir / "Proton 7.0").mkdir()
             (common_dir / "Proton 8.0").mkdir()
-            (common_dir / "Proton 9.0").mkdir()
+            (common_dir / "Proton 9.0 (Beta)").mkdir()
+            (common_dir / "Proton 10.0").mkdir()
             (common_dir / "Proton Experimental").mkdir()
+            (common_dir / "Proton EasyAntiCheat Runtime").mkdir()
 
             with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton Experimental")
+                self.assertEqual(get_latest_proton(), "Proton 10.0")
 
-            # Remove Experimental to test fallback to highest numbered Proton
-            shutil.rmtree(common_dir / "Proton Experimental")
-
+            shutil.rmtree(common_dir / "Proton 10.0")
             with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton 9.0")
+                self.assertEqual(get_latest_proton(), "Proton 9.0 (Beta)")
 
-            # Remove Proton 9.0 to ensure 8.0 is selected next
-            shutil.rmtree(common_dir / "Proton 9.0")
-
+            # Only Experimental left
+            for name in ("Proton 8.0", "Proton 9.0 (Beta)"):
+                shutil.rmtree(common_dir / name)
             with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton 8.0")
+                self.assertEqual(get_latest_proton(), "Proton Experimental")
 
     def test_get_current_user_with_steamdeck_loginusers(self):
         """Simulate SteamOS loginusers.vdf with Steam Deck 64-bit ID."""

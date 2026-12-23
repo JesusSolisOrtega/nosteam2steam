@@ -187,20 +187,24 @@ def _scan_proton_candidates(
 
 
 def get_latest_proton(get_path: bool = False) -> Optional[str]:
-    """Detects latest official Valve Proton runtime, prioritizing Proton Experimental over numbered releases."""
+    """Detects the latest numbered Valve Proton release, or Proton Experimental without one.
+
+    Experimental is a rolling branch that changes under installed games; a numbered
+    release only changes when the user picks another one. The first versions meant this
+    order too, but their folder pattern ("Proton - <version>") matched no Steam folder.
+    """
     search_dirs = _collect_proton_search_dirs()
     experimental_tool, candidates = _scan_proton_candidates(search_dirs, get_path)
 
-    if experimental_tool:
-        return experimental_tool
     if candidates:
         candidates.sort(key=lambda x: x[0], reverse=True)
         return candidates[0][1]
-    return None
+    return experimental_tool
 
 
 def get_proton_version(get_path: bool = False) -> Optional[str]:
-    """Finds best available Proton version, prioritizing GE-Proton over official releases."""
+    """Finds the Proton for new shortcuts: GE-Proton, else the latest numbered Valve
+    release, else Proton Experimental."""
     version = get_latest_proton_ge(get_path)
     if not version:
         version = get_latest_proton(get_path)

@@ -22,7 +22,7 @@
 ## Key Features
 
 - **Multi-Distribution & Multi-Package Support:** Native package systems (Pacman, DNF, APT, Zypper), Flatpak Steam (`com.valvesoftware.Steam`), Snap, and custom installations via `$STEAM_DIR`.
-- **Automated Game Discovery:** Scans game directories (e.g., `~/Games`, Heroic, Lutris, Bottles, and external mounts under `/run/media`, `/media`, and `/mnt`), matching metadata from GOG, Steam, and Lutris catalogs.
+- **Automated Game Discovery:** Scans game directories (e.g., `~/Games`, Heroic, Lutris, and `Games` folders on drives mounted under `/run/media`, `/media`, and `/mnt`), matching metadata from GOG, Steam, and Lutris catalogs.
 - **Steam Integration:**
   - Automatically updates `shortcuts.vdf` with generated entries and alphabetical reindexing.
   - Generates 32-bit shortcut IDs and 64-bit AppIDs for Steam Grid artwork.

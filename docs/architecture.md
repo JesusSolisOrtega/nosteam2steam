@@ -156,7 +156,7 @@ To maintain bounded $O(K)$ traversal cost (where $K$ represents the count of can
 Before executing deep manifest or catalog searches, the platform resolver performs constant-time $O(1)$ probes in the game root folder:
 - **GOG Game Manifest:** Direct check for `goggame-*.info`. If present, title, game ID, and launcher executable are read directly from JSON.
 - **Steam AppID File:** Direct check for `steam_appid.txt`. If present, the numerical AppID is mapped to existing Steam catalog data.
-- **Auxiliary Manifests:** Files such as `.ini`, `.cfg`, and `.json` are evaluated up to a bounded maximum depth ($D \le 2$).
+- **Auxiliary Manifests:** `appid=` patterns (and an `appid` key in JSON) in `.ini`, `.txt`, `.cfg` and `.json` files: every such file up to depth $D \le 2$, then, deeper, only files in a folder that holds an executable. Steam emulator configs (`steam_emu.ini` and the like) sit next to the executable, which Unreal games keep three levels down (`<Game>/Binaries/Win64`). Files over 1 MB are not read: they are game data. The first versions read every such file at any depth.
 
 A store ID found on disk is not always in the catalog: IDs the catalog does not have (a Space Haven copy carries `3928990`, while the catalog knows the game as `979110`), games newer than the manifest, and the placeholder `480`. App ID `480` is Valve's *Spacewar* test app, a common placeholder in test builds and Steam emulator setups; it is in the catalog, so looking it up would name every such game "Spacewar". `PlatformResolver` therefore skips `PLACEHOLDER_STEAM_APPIDS` and, when the ID lookup fails, looks the game up by the title from the platform file and by the folder name (raw, then cleaned of release tags, §2.10). A match by name takes the catalog's store IDs and attaches its save paths and GBM configuration. Without this fallback such games were identified without them; backups still found the save paths by name, but only when the game's name was a catalog title.
 
@@ -191,7 +191,7 @@ Executables treated as non-games are discarded before any matching (`is_ignored_
 
 The executable is then chosen in one of two ways:
 
-1. **From a catalog launch path** (`paths.select_best_path`): the launch paths of the matched entry are ranked by OS and bitness conditions (`sort_launch_paths`), architecture variants of the file name are generated (`x64`/`x86`/`win64`/`win32`/`x64vk`/`x86vk`), and among the variants present on disk the one matching the host bitness wins, preferring Vulkan builds when Vulkan is available. `vulkaninfo` is only run when a Vulkan variant is among the candidates, and its answer is cached for the process.
+1. **From a catalog launch path** (`paths.select_best_path`): the launch paths of the matched entry are ranked by OS and bitness conditions (`sort_launch_paths`), which drops macOS bundles (`*.app`) and paths whose conditions are all macOS (`Game.app/Contents/MacOS/Game`, about 4,000 in the manifest); architecture variants of the file name are generated (`x64`/`x86`/`win64`/`win32`/`x64vk`/`x86vk`), and among the variants present on disk the one matching the host bitness wins, preferring Vulkan builds when Vulkan is available. `vulkaninfo` is only run when a Vulkan variant is among the candidates, and its answer is cached for the process; when it is not installed (it comes with the optional vulkan-tools package), Vulkan drivers in `/usr/share/vulkan/icd.d` count as support.
 2. **By name** (`heuristics.rank_executables`), when there is no usable launch path: the cleaned executable name (launcher and architecture affixes removed, `CamelCase` split) is scored against the game title with `simple_match_score`; ties go to the shallower path, then to non-generic names, then alphabetically, so the choice is stable. A GOG `goggame-*.info` primary play task is used directly when present.
 
 Once a game is registered, its executable is kept on later runs while it still exists, lies in the same game folder and is not an installer or tool (`data_manager.keep_known_executable`). The Steam shortcut AppID is derived from the executable path, and Proton keeps one prefix per AppID: switching to another executable of the same game, because heuristics improved or a new `*.console.exe` appeared, would leave a duplicate shortcut (the old one is not pruned while its executable exists) and move the game to a new prefix. Saves would survive that move, through the backup sync and the identifier history used by lost-save recovery (§4.6), but the duplicate would not go away. Games added manually are never re-identified.
@@ -214,7 +214,15 @@ Discovered candidates are persisted into the `unmatched_candidates` table of `us
 
 The manual addition assistant (`nosteam2steam.identification.manual_adder.manual_add_game`) ingests this catalog at launch:
 1. **Interactive Candidate Selection:** Presents detected unassigned titles directly to the user in a graphical menu prior to prompting for file-browser navigation.
-2. **Transactional Catalog Eviction:** Upon successful registration and persistence of the game into `installed_games`, the corresponding executable entry is purged from `unmatched_candidates` via an indexed SQL `DELETE` query to prevent stale queue accumulation.
+2. **Suggested title:** from the game's own files when they name it (`goggame-*.info`; a Steam App ID from `steam_appid.txt` or a config file, §2.3, looked up in the catalog; a Unity game's `<Exe>_Data/app.info`, whose second line is the product name), otherwise the cleaned executable name (§2.5). App ID `480` is ignored.
+3. **Lutris search with variants** (`title_search_variants`): Lutris finds titles by the words they contain, so `Witcher3` and *Darksiders 3* (listed as *Darksiders III*) return nothing. The typed title, the suggested title and the executable's name are searched, each also with letters and digits apart (`Witcher 3`) and without a trailing sequel number (`Darksiders`), up to six queries in parallel. A derived query of two letters (`FF` from `FF7`) is dropped; a typed one (`Ys`) is not.
+4. **Ranking** (`rank_lutris_results`): results are merged by slug; those whose Steam or GOG ID is the one found in the game's files come first, then the closest title to the typed title, the suggested title or the executable name (`simple_match_score`, then `difflib` as a tie-breaker), with roman numerals read as digits, so *Darksiders III* comes before *Darksiders 4* for *Darksiders 3*.
+5. **Choice:** the user picks a result, searches another title (the dialog reopens with the last one) or registers the typed title without catalog data. With no result the dialog still asks; it used to register the typed title silently.
+6. **Save paths and GBM configuration:** looked up by the chosen game's Steam or GOG ID (exact), then by title, then by the executable's name, except for generic or tool names (`game.exe`, `launcher.exe`, `javaw.exe`), which belong to some other catalog game.
+7. **Key:** the game is stored under its top-level folder in the innermost sync folder that holds it, the same key identification uses, which is also the `install_dir` that `<base>` save paths are resolved from (§4.2). Outside the sync folders, the nearest ancestor that is not a binaries folder (`bin`, `x64`, `Win64`, `Binaries`...). The executable's own folder was used before: every Unreal game was stored as `Win64`, each one replacing the previous one. When another game added by hand already has the key (two games in one folder), the new one is stored as `<folder> (<title>)`; an identified entry under the key, or one of the same game, is replaced, since the user is correcting it.
+8. **Transactional Catalog Eviction:** Upon successful registration and persistence of the game into `installed_games`, the corresponding executable entry is purged from `unmatched_candidates` via an indexed SQL `DELETE` query to prevent stale queue accumulation.
+
+Most of these steps restore the bash assistant of the first versions (`identify_game/src`), which searched slug variants of the executable name in parallel, removed trailing numbers and roman numerals, merged duplicates, ranked by edit distance to the executable name and offered to retry with another name. It also read an App ID and a title from the game's files, but only to set a priority: the App ID's was compared with result titles, so it never applied, and the title's was sorted in reverse, putting the matching result last. Neither was searched. Here the title is searched, and a result with the App ID comes first.
 
 ### 2.7 Unified Single-Pass Confidence Cascade
 
@@ -239,7 +247,9 @@ In `nosteam2steam.identification.lutris.LutrisDataEnhancer`, query execution inc
 
 - **`ludusavi_launch_paths`:** `launch:` keys with `<base>/` removed, lowercased. They are relative to the install folder, and 8529 of 63467 are nested (`bin/win64/game.exe`). The install folder can be any ancestor of the executable below the library folder (`Emberward.v1.0/Emberward.v1.0/Emberward.exe`), so `CandidateResolver._get_by_launch_path` tries every suffix of two or more components of the executable's path, longest first. The bare file name is left to `ludusavi_executables`.
 - **`ludusavi_install_dirs`:** `installDir` values, the folder a store installs into; compared with folder names in step 1 of the cascade.
-- **`ludusavi_names`:** titles and aliases, lowercased, for exact lookups.
+- **`ludusavi_names`:** titles and aliases, lowercased, for exact lookups. The manifest lists alternative titles as entries that only name the real one (`Aces: {alias: Aces and Adventures}`, 1141 of them): such an entry is not compiled as a game; its title, and its words in `ludusavi_fuzzy`, point to the game it names, following aliases of aliases (a cycle keeps its entries as they are). A GBM entry named like an alternative title (*Baldur's Gate III*) attaches to that game. These entries used to be compiled as games without save paths or IDs, and 363 real titles resolved to one of them. Entries with data of their own and an `alias` list keep both names.
+
+The compiler version is stored in the database (`PRAGMA user_version`, `MANIFEST_DB_VERSION`); a database built by an older compiler is rebuilt once, both when the manifests are refreshed and when the repository opens it, even if the manifests did not change. Manifests are downloaded again after 24 hours only when the server's `ETag` changed or its `Last-Modified` date (parsed as a date) is newer than the local copy; the current servers send only an `ETag`.
 - **`ludusavi_fuzzy`:** title words longer than two characters. Retrieval groups by game and orders by the number of distinct shared words before applying the limit. Common words would otherwise fill the limit with arbitrary games: `the` alone appears in 7630 titles.
 
 Executable paths are kept with their real casing, because they are launched on case-sensitive file systems; only lookup keys are lowercased. Save path placeholders and their Proton locations are listed in [`gbm-compatibility.md`](gbm-compatibility.md#5-ludusavi-paths-under-proton).
@@ -260,6 +270,39 @@ Running the cascade on a real library (folders from stores, GOG installers and d
 Release tags removed from folder names before title lookups (`clean_folder_name`): version tokens (`v1.0`, `v1.01.03`, `build123`), a parenthesized year (`(2017)`), and scene or store suffixes (`GOG`, `SteamRIP.com`, `Repack`, `Portable`, `FitGirl`, `DODI`, `ElAmigos`, `MULTI`, `PROPER`, `Goldberg`).
 
 Measured cost: identifying a library of about twenty folders takes under one second with a warm file system cache (cold MicroSD cards are slower, §2.1). A Java game with a bundled runtime holds about 6900 files; tree pruning (§2.2) and the shared `DirectoryCache` keep it to a single directory walk.
+
+### 2.11 Comparison with the First Identification Pipeline (≤ 1.1.2)
+
+Up to version 1.1.2, identification ran three passes over each sync folder: install folders (`find_root_directory`), platform files (`goggame-*.info`, `steam_appid.txt`, App ID patterns), then executables against the GBM and Ludusavi indexes, Java runtimes and titles. Each pass walked the game folder again: `_explore_directory_tree` was called from six places. A per-matcher `DirectoryCache` kept directory listings, so the disk was read once, but the tree was rebuilt on every call. Versions 1.2 to 2.0 merged the passes into the single cascade of §2.7, where one memoized tree (`DirectoryCache.get_tree`) is shared by the platform and candidate resolvers. Besides the deliberate differences in what is walked (links and pruned folders), the merge dropped some checks of the first pipeline; they are marked *restored* below and were brought back:
+
+| Aspect | ≤ 1.1.2 | Now |
+| :--- | :--- | :--- |
+| Tree walks per game folder | up to six | one, shared |
+| Symbolic links inside a game folder | followed (`Path.is_dir()` follows links) | skipped: Wine's `dosdevices/z:` points to `/` (§2.1). A game folder that is itself a link in the sync folder is still scanned |
+| Pruned folders | `IGNORED_DIRS` | also hidden folders, `*_Data`, asset folders (`content`, `paks`, `audio`, `drive_c`, `dosdevices`...) and `steamapps` (§2.2) |
+| App ID patterns in config files | every file, any depth | depth ≤ 2, then files next to an executable at any depth, ≤ 1 MB (§2.3, *restored* for the deep ones) |
+| Java runtimes (`jre`, `jre_x64`) | never found: the tree walker returned only files, and the lookup only looked at folders | found |
+| Executable path from GBM or Ludusavi matches | lowercased (`normalize_path`), so it did not exist on case-sensitive file systems | real casing |
+| macOS-only launch paths | skipped | skipped (*restored*) |
+| Vulkan without `vulkaninfo` | Vulkan drivers counted | counted (*restored*) |
+| Alternative titles in the manifest | indexed as games without data | lead to the real game (§2.9) |
+| Lutris metadata | fetched for every game on every run | fetched again only while incomplete (banner, cover or providers missing) |
+| Manual addition | bash assistant with search variants and ranking | Python assistant; variants, ranking and retry *restored* (§2.6) |
+| Default sync folders | `~/Games` and Heroic's install folders | also Lutris, `Games` folders next to Steam libraries and `Games` folders on mounted drives (§2.12) |
+
+The pruning and the skipped links miss a game whose only executable sits inside an asset-named folder or behind a link inside its folder: it is neither identified nor offered as a candidate, and has to be added by hand by browsing to the executable. `CandidateResolver._fast_probe` is not used by the cascade, which passes the shared tree instead.
+
+### 2.12 Default Sync Folders
+
+When `sync_folders.txt` is missing or empty, it is filled with the folders found by `folders.get_default_sync_folders`; a file that lists folders is never changed:
+
+- `~/Games`;
+- Heroic's install folders (`defaultInstallPath`, the parent folders of its installed GOG, Epic and Amazon games, and `~/Games/Heroic`);
+- Lutris's game folder (`game_path`, or `~/Games/lutris`);
+- a `Games` folder next to each Steam library;
+- on drives mounted under `/run/media`, `/media` and `/mnt` (as `<base>/<drive>` or `<base>/<user>/<drive>`), and on the Steam Deck's microSD card at `/run/media/mmcblk0p1`: a drive named `Games` or `Juegos`, or such a folder on a drive. A drive without one used to be added whole, so every folder on it was taken for a game, `steamapps` included.
+
+Bottles is not a default: a bottle's games live in its `drive_c`, which the scanner prunes, and they run with the bottle's runner, not with the Proton of a Steam shortcut. Versions 1.2 to 2.0 added the Bottles folder, where no game was found; its line can be removed from `sync_folders.txt`.
 
 ---
 
@@ -289,7 +332,9 @@ SteamOS allows assigning specific Proton versions to individual non-Steam shortc
 1. **GE-Proton:** Parsed as tuples of integers:
    $$\text{Version}(\texttt{GE-Proton10-1}) = (10, 1) > \text{Version}(\texttt{GE-Proton9-25}) = (9, 25)$$
    This prevents lexicographical sort failures where `GE-Proton9-*` would erroneously supersede `GE-Proton10-*`.
-2. **Official Proton:** Evaluated with priority on `Proton Experimental`, followed by the highest numbered release (e.g., `Proton 9.0` over `Proton 8.0`).
+2. **Official Proton:** the highest numbered release (`Proton 10.0` over `Proton 9.0 (Beta)` over `Proton 8.0`), and `Proton Experimental` only when there is none. Experimental is a rolling branch that changes under installed games. This is the order the first versions meant; their pattern (`Proton - <version>`) matched no Steam folder, and versions 1.2 to 2.0 put Experimental first.
+
+GE-Proton, when installed, comes before both.
 
 ### 3.3 Portable Executable (PE) Icon Extraction
 
@@ -302,6 +347,8 @@ To provision application icons without requiring internet connectivity:
 ### 3.4 Concurrent Steam Grid Artwork Retrieval
 
 During shortcut generation in `nosteam2steam.steam.shortcuts.add_games_to_shortcuts`, visual asset downloading is decoupled from binary VDF encoding. The preloader (`_preload_all_game_artwork`) dispatches artwork retrieval tasks across a thread worker pool (`ThreadPoolExecutor`), acquiring vertical capsules, hero banners, logos, and icon containers concurrently. This eliminates sequential network round-trip bottlenecks before writing `shortcuts.vdf`.
+
+Steam images come first among the candidates (then GOG, then Lutris). A game without a Steam provider is looked up in the Steam store search (`grid.search_steam_app_id`), and only a result among the first five with the same title (`simple_match_score` ≥ 95) is taken: the first result can be another game of a series (*Hollow Knight: Silksong* for *Hollow Knight*), a soundtrack or a remaster (*Baten Kaitos* only finds *Baten Kaitos I & II HD Remaster*), whose images would replace the right ones from Lutris.
 
 ### 3.5 Removing Dead Shortcuts
 
@@ -355,6 +402,8 @@ Path conversions map environment variables to filesystem targets:
 `<xdgDataHome>`, `<xdgConfigHome>` and `<xdgStateHome>` are accepted as older aliases.
 
 GBM paths follow GBM's own rules: `%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%` (`drive_c/ProgramData`) and `C:` resolve inside the Proton prefix, and a path without a variable or drive (`save`, `..\save`, or empty) is relative to the folder of the game's executable, as GBM resolves it from the running process. A path that cannot be made absolute (a relative path or `<base>` without a known executable, a variable without a prefix) raises `ValueError` and the game is reported as failed: a relative result would point into the current working directory.
+
+Ludusavi's `<base>` is the game's install folder: the ancestor of the executable named like the game's key in `installed_games` (its folder in the sync folder, also stored as `install_dir` in the Steam mapping), or the executable's own folder when no ancestor has that name (`PathConverter._resolve_base_path`). A key that is not a folder name, such as `<folder> (<sync folder>)` for colliding folder names, therefore falls back to the executable's folder.
 
 #### Case-Insensitive Traversal on ext4
 Windows file systems (NTFS) are case-preserving and case-insensitive, whereas Linux native file systems (*ext4*) are case-sensitive. A game expecting `Documents/My Games/Save.dat` will fail to locate existing saves if a directory was generated as `documents/my games/save.dat`.
@@ -652,7 +701,7 @@ To prevent technical debt accumulation and preserve high maintainability:
    Functions in domain logic must maintain arity bounded by $\le 5$ arguments. Multi-attribute state transfers (such as conflict resolution metadata) are encapsulated in immutable data structures (e.g., `ConflictInfo` and `SaveSpec`).
 
 2. **Provider Strategy for Extensible Detection:**
-   Environment and folder discovery routines must avoid monolithic procedural branching. In `nosteam2steam.identification.folders`, detection is structured into modular providers (`_detect_heroic_folders`, `_detect_lutris_folders`, `_detect_bottles_folders`, `_detect_steam_library_folders`, `_detect_removable_media_folders`, `_detect_gog_windows_folders`), each with cyclomatic complexity bounded strictly below 10.
+   Environment and folder discovery routines must avoid monolithic procedural branching. In `nosteam2steam.identification.folders`, detection is structured into modular providers (`_detect_heroic_folders`, `_detect_lutris_folders`, `_detect_steam_library_folders`, `_detect_removable_media_folders`), each with cyclomatic complexity bounded strictly below 10.
 
 3. **Command Table Dispatching:**
    Interactive user interfaces and menus (such as `nosteam2steam.app.main`) route execution through declarative command tables (`_get_menu_dispatcher`), completely eliminating deeply nested `if/elif` chains and isolating error recovery.

@@ -955,6 +955,62 @@ class TestLaunchPathSelection(unittest.TestCase):
                     patch.object(paths, "is_64bit_system", return_value=True):
                 self.assertEqual(paths.select_best_path("game_x86.exe", tmp_dir), str(x64))
 
+    def test_a_folder_name_does_not_count_as_a_build(self):
+        """Only the game's own path tells its builds apart: the whole path was compared, so a
+        folder above them named ``vkQuake`` or ``Win64 Games`` counted for every build."""
+        from unittest.mock import patch
+
+        from nosteam2steam.identification import paths
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            vk_folder = Path(tmp_dir) / "vkQuake"
+            x64 = _touch(vk_folder / "game_x64.exe")
+            _touch(vk_folder / "game_x86.exe")
+            with patch.object(paths, "supports_vulkan", side_effect=AssertionError("vulkaninfo was run")), \
+                    patch.object(paths, "is_64bit_system", return_value=True):
+                self.assertEqual(paths.select_best_path("game_x86.exe", str(vk_folder)), str(x64))
+
+            win64_folder = Path(tmp_dir) / "Win64 Games"
+            x64 = _touch(win64_folder / "game_x64.exe")
+            _touch(win64_folder / "game_x86vk.exe")
+            with patch.object(paths, "supports_vulkan", return_value=True), \
+                    patch.object(paths, "is_64bit_system", return_value=True):
+                self.assertEqual(paths.select_best_path("game_x64.exe", str(win64_folder)), str(x64))
+
+    def test_mac_only_launch_paths_are_skipped(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification import paths
+
+        launch = {
+            "<base>/Game.app/Contents/MacOS/Game": [{"when": [{"os": "mac"}]}],
+            "<base>/Game.app": [{"when": [{"os": "mac"}]}],
+            "<base>/Game.exe": [{"when": [{"os": "windows", "bit": 64}]}],
+            "<base>/shared/run": [{"when": [{"os": "mac"}]}, {"when": [{"os": "linux"}]}],
+            "<base>/any.exe": [],
+        }
+        with patch.object(paths.platform, "system", return_value="Linux"):
+            self.assertEqual(
+                sorted(paths.sort_launch_paths(launch)), ["<base>/Game.exe", "<base>/any.exe", "<base>/shared/run"]
+            )
+
+    def test_vulkan_drivers_count_when_vulkaninfo_is_not_installed(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification import paths
+
+        with tempfile.TemporaryDirectory() as icd_dir:
+            paths.supports_vulkan.cache_clear()
+            try:
+                with patch.object(paths.subprocess, "run", side_effect=FileNotFoundError), \
+                        patch.object(paths, "VULKAN_ICD_DIR", icd_dir):
+                    self.assertFalse(paths.supports_vulkan())
+                    paths.supports_vulkan.cache_clear()
+                    _touch(Path(icd_dir) / "radeon_icd.x86_64.json")
+                    self.assertTrue(paths.supports_vulkan())
+            finally:
+                paths.supports_vulkan.cache_clear()
+
 
 class TestUnmatchedCandidates(unittest.TestCase):
     def setUp(self):

@@ -275,6 +275,8 @@ IGNORED_DIRS = {
     "installers",
     "setup",
     "nosteam2steam",
+    # Steam's own library (a drive root or Steam folder chosen as sync folder)
+    "steamapps",
 }
 
 ASSET_DIRS = {

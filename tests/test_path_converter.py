@@ -1,5 +1,6 @@
 """Unit tests for path conversion from Windows/PCGW to Linux/Proton."""
 
+from pathlib import Path
 import unittest
 
 from nosteam2steam.backup.path_converter import (
@@ -44,6 +45,28 @@ class TestPathConverter(unittest.TestCase):
         result = transform_path_from_windows_to_proton("<base>/save", game_data)
 
         self.assertEqual(str(result), "/Games/Portal/save")
+
+    def test_base_is_the_game_folder_also_for_a_key_with_a_suffix(self):
+        """A folder name found in two sync folders is keyed "<folder> (<sync folder>)", a
+        second game added by hand from one folder "<folder> (<title>)": <base> and <game>
+        are still that folder, not the executable's folder or the key."""
+        exe = "/run/media/deck/SD/Games/Iratus/bin/x64/Iratus.exe"
+        for key in ("Iratus (/run/media/deck/SD/Games)", "Iratus (Iratus: Lord of the Dead)", "Iratus"):
+            with self.subTest(key=key):
+                game_data = {"app_id_short": "550", "exe_path": exe, "install_dir": key}
+                self.assertEqual(
+                    str(transform_path_from_windows_to_proton("<base>/save", game_data)),
+                    "/run/media/deck/SD/Games/Iratus/save",
+                )
+                self.assertEqual(
+                    str(PathConverter.expand_path("<home>/.config/<game>", game_data, system="linux")[0]["physical_path"]),
+                    str(Path.home() / ".config" / "Iratus"),
+                )
+        # A folder whose own name ends in parentheses is found by its exact name first.
+        self.assertEqual(
+            str(PathConverter._resolve_base_path("/Games/Doom (2016)/bin/DOOMx64.exe", "Doom (2016)")), "/Games/Doom (2016)"
+        )
+        self.assertEqual(str(PathConverter._resolve_base_path("/Games/Other/game.exe", "Doom (2016)")), "/Games/Other")
 
     def test_transform_path_root_expansion(self):
         from nosteam2steam.steam.environment import STEAM_ROOT

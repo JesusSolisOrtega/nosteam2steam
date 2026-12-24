@@ -125,14 +125,39 @@ class PathConverter:
         return systems if systems else ["windows", "linux"]
 
     @staticmethod
+    def _install_folder(exe_path: Optional[str], install_dir: Optional[str]) -> Optional[Path]:
+        """The ancestor of the executable that is the game's folder: the one named like the
+        game's key, else one the key adds a ``" (...)"`` suffix to. Folder names shared by
+        two sync folders (``"<folder> (<sync folder>)"``) and games added by hand from the
+        folder of another one (``"<folder> (<title>)"``) get such keys."""
+        if not exe_path or not install_dir:
+            return None
+        parents = Path(exe_path).parents
+        for parent in parents:
+            if parent.name == install_dir:
+                return parent
+        if install_dir.endswith(")"):
+            for parent in parents:
+                if parent.name and install_dir.startswith(f"{parent.name} ("):
+                    return parent
+        return None
+
+    @staticmethod
     def _resolve_base_path(exe_path: Optional[str], install_dir: Optional[str]) -> Optional[Path]:
+        """Ludusavi's ``<base>``: the game's folder, else the executable's folder."""
         if not exe_path:
             return None
-        exe_path_obj = Path(exe_path)
-        for parent in exe_path_obj.parents:
-            if install_dir and parent.name == install_dir:
-                return parent
-        return exe_path_obj.parent
+        return PathConverter._install_folder(exe_path, install_dir) or Path(exe_path).parent
+
+    @staticmethod
+    def _game_folder_name(exe_path: Optional[str], install_dir: Optional[str]) -> str:
+        """Ludusavi's ``<game>``, the name of the game's folder (``<base>`` is
+        ``<root>/<game>``): the folder found for the key, else the key, else the
+        executable's name."""
+        folder = PathConverter._install_folder(exe_path, install_dir)
+        if folder is not None:
+            return folder.name
+        return install_dir if install_dir else Path(exe_path).stem if exe_path else ""
 
     @staticmethod
     def _substitute_path_placeholders(
@@ -147,7 +172,7 @@ class PathConverter:
 
         replacements = {
             "<base>": (str(base_path) if base_path else "", "<base>"),
-            "<game>": (install_dir if install_dir else Path(exe_path).stem if exe_path else "", "<game>"),
+            "<game>": (PathConverter._game_folder_name(exe_path, install_dir), "<game>"),
             "<root>": (
                 str(STEAM_ROOT) if system_obj == "windows" else "",
                 str(STEAM_ROOT) if system_obj == "windows" else "<root>",
@@ -389,7 +414,7 @@ def _build_windows_placeholders(path: str, game_data: Dict[str, Any]) -> Dict[st
     return {
         "<base>": str(base_path) if base_path else "",
         "<root>": str(STEAM_ROOT),
-        "<game>": install_dir if install_dir else Path(exe_path).stem if exe_path else "",
+        "<game>": PathConverter._game_folder_name(exe_path, install_dir),
         "<storeGameId>": str(game_id) if game_id else "",
         "<storeUserId>": store_user_id if store_user_id else "*",
         "<home>": "users/steamuser",

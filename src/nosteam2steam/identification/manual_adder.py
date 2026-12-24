@@ -242,6 +242,33 @@ def load_unmatched_candidates(db: Optional[UserStateDatabase] = None) -> List[Di
         return []
 
 
+def _select_candidate_executable(candidate: Dict[str, Any]) -> Tuple[Optional[str], bool]:
+    """The executable of the chosen candidate folder: (path, aborted). With several (the
+    game and its tools, 32 and 64-bit builds), the user picks one; the most likely comes
+    first (``GameMatcher._extract_unmatched_from_items``). (None, False) means browse."""
+    exe_path = str(candidate["exe_path"])
+    exes = [exe_path] + [str(e) for e in candidate.get("all_exes") or [] if e != exe_path]
+    exes = [e for e in exes if os.path.isfile(e)]
+    if len(exes) <= 1:
+        return exe_path, False
+    folder = str(candidate.get("folder_path") or Path(exe_path).parent)
+    menu_items = [(str(i + 1), os.path.relpath(e, folder)) for i, e in enumerate(exes[:30])]
+    menu_items.append(("manual", _("Browse for other executable...")))
+    choice = ui.show_menu(
+        title=_("Select Game Executable"),
+        text=_("Executables found in '{folder}':", folder=candidate.get("folder_name", Path(folder).name)),
+        menu_items=menu_items,
+        width=600,
+        height=350,
+    )
+    if choice and choice.isdigit() and 0 < int(choice) <= len(menu_items) - 1:
+        return exes[int(choice) - 1], False
+    if choice == "manual":
+        return None, False
+    logger.info("Manual addition aborted by user.")
+    return None, True
+
+
 def _select_candidate_or_browse(candidates: List[Dict[str, Any]]) -> Tuple[Optional[str], bool]:
     if candidates:
         menu_items = [
@@ -259,7 +286,9 @@ def _select_candidate_or_browse(candidates: List[Dict[str, Any]]) -> Tuple[Optio
         if choice and choice.isdigit():
             idx = int(choice) - 1
             if 0 <= idx < len(candidates):
-                return candidates[idx]["exe_path"], False
+                exe, aborted = _select_candidate_executable(candidates[idx])
+                if aborted or exe:
+                    return exe, aborted
         elif choice != "manual":
             logger.info("Manual addition aborted by user.")
             return None, True
@@ -346,11 +375,23 @@ def _load_save_manifest_files(game_name: str, exe_name: str) -> Dict[str, Any]:
     return files
 
 
-def _purge_unmatched_candidate(exe_file: str, db: Optional[UserStateDatabase] = None) -> None:
+def _purge_unmatched_candidate(
+    exe_file: str, db: Optional[UserStateDatabase] = None, candidates: Optional[List[Dict[str, Any]]] = None
+) -> None:
+    """Removes the candidate of the executable just registered, and that of the folder
+    holding it (another executable of it was chosen, or browsed to): identification
+    leaves registered folders out of the candidates on its next run anyway."""
+    exe = Path(os.path.abspath(exe_file))
+    targets = {exe_file}
+    for candidate in candidates or []:
+        folder = candidate.get("folder_path")
+        if folder and candidate.get("exe_path") and exe.is_relative_to(os.path.abspath(folder)):
+            targets.add(str(candidate["exe_path"]))
     try:
         from nosteam2steam.user_state import user_db
 
-        user_db(db).purge_unmatched_candidate(exe_file)
+        for target in targets:
+            user_db(db).purge_unmatched_candidate(target)
     except Exception as e:
         logger.debug(f"Could not purge unmatched candidate: {e}")
 
@@ -420,7 +461,7 @@ def manual_add_game(db: Optional[UserStateDatabase] = None) -> bool:
     manager.save_data()
     logger.info(f"Successfully recorded manual game entry: {game_name}")
 
-    _purge_unmatched_candidate(exe_file, db)
+    _purge_unmatched_candidate(exe_file, db, candidates)
 
     ui.show_info(
         title=_("Game Registered"),

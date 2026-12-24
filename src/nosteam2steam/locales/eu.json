@@ -244,5 +244,6 @@
   "Rollback failed. See the log for details.": "Ezin izan da leheneratu. Ikusi erregistroa xehetasunetarako.",
   "Skip this game for now (decide later)": "Saltatu joko hau oraingoz (erabaki geroago)",
   "Synchronized/verified saves: {count}": "Sinkronizatutako/egiaztatutako partidak: {count}",
-  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing-en gatazka-kopiak (baztertuak; gorde bertsio zuzena eta ezabatu gainerakoak): {names}"
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing-en gatazka-kopiak (baztertuak; gorde bertsio zuzena eta ezabatu gainerakoak): {names}",
+  "Executables found in '{folder}':": "'{folder}' karpetan aurkitutako exekutagarriak:"
 }

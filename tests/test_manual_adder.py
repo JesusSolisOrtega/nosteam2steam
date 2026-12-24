@@ -372,6 +372,47 @@ class TestManualAdder(unittest.TestCase):
             self.assertEqual(len(remaining), 1)
             self.assertEqual(remaining[0]["folder_name"], "OtherGame")
 
+    @patch("nosteam2steam.identification.manual_adder.ui")
+    @patch("nosteam2steam.identification.manual_adder.search_lutris_games")
+    @patch("nosteam2steam.identification.manual_adder.ManifestRepository")
+    def test_candidate_with_several_executables_lets_the_user_pick_one(self, mock_repo_cls, mock_search, mock_ui):
+        """The executable guessed for an unidentified folder can be wrong (a 32-bit build,
+        a tool): the user picks among the folder's executables, and the folder leaves the
+        candidates even though another executable than the guessed one was registered."""
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir) / "MyGame"
+            (folder / "x64").mkdir(parents=True)
+            guessed, wanted = str(folder / "MyGame.exe"), str(folder / "x64" / "MyGame64.exe")
+            Path(guessed).touch()
+            Path(wanted).touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+            db.save_unmatched_candidates([
+                {"folder_name": "MyGame", "folder_path": str(folder), "exe_path": guessed, "all_exes": [guessed, wanted]},
+                {"folder_name": "OtherGame", "folder_path": f"{tmp_dir}/OtherGame", "exe_path": "/some/other/game.exe"},
+            ])
+
+            mock_ui.show_menu.side_effect = ["1", "2", "register"]
+            mock_ui.show_entry.return_value = "MyGame"
+            mock_ui.ask_question.return_value = False
+            mock_search.return_value = []
+            mock_repo = MagicMock()
+            mock_repo.get_by_name.return_value = None
+            mock_repo.get_by_exe.return_value = None
+            mock_repo.get_by_store_id.return_value = None
+            mock_repo_cls.return_value = mock_repo
+
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                self.assertTrue(manual_add_game(db))
+
+            executables_menu = mock_ui.show_menu.call_args_list[1].kwargs["menu_items"]
+            self.assertEqual(
+                [label for _key, label in executables_menu[:2]], ["MyGame.exe", os.path.join("x64", "MyGame64.exe")]
+            )
+            self.assertEqual(db.get_installed_games()["MyGame"]["exe_path"], wanted)
+            self.assertEqual([c["folder_name"] for c in db.get_unmatched_candidates()], ["OtherGame"])
+
     def test_unmatched_candidates_pure_user_state_db(self):
         from nosteam2steam.identification.manual_adder import _purge_unmatched_candidate, load_unmatched_candidates
         from nosteam2steam.user_state import UserStateDatabase

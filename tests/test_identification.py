@@ -638,6 +638,21 @@ class TestIdentificationComponents(unittest.TestCase):
         self.assertEqual(candidate["exe_path"], "/games/test/bin/game.exe")
         self.assertEqual(candidate["all_exes"], ["/games/test/bin/game.exe"])
 
+    def test_unmatched_candidate_executable_is_the_one_named_like_the_folder(self):
+        """The executable offered for an unidentified folder is ranked as for identified
+        games, not the shortest name: Run.exe is a helper here."""
+        root = "/games/Hollow Knight v1.5.78"
+        items = [
+            {"path": f"{root}/Run.exe", "depth": 1, "type": "file"},
+            {"path": f"{root}/hollow_knight.exe", "depth": 1, "type": "file"},
+            {"path": f"{root}/tools/hollow_knight_editor.exe", "depth": 2, "type": "file"},
+        ]
+        candidate = GameMatcher._extract_unmatched_from_items("Hollow Knight v1.5.78", root, items)
+        assert candidate is not None
+        self.assertEqual(candidate["exe_path"], f"{root}/hollow_knight.exe")
+        self.assertEqual(candidate["all_exes"][0], f"{root}/hollow_knight.exe")
+        self.assertEqual(sorted(candidate["all_exes"]), sorted(item["path"] for item in items))
+
     def test_get_fuzzy_matches_by_tokens(self):
         results = self.repo.get_fuzzy_matches_by_tokens(["dead", "hades", "nonexistent"])
         self.assertGreaterEqual(len(results), 2)

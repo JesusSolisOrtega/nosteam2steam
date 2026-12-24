@@ -244,5 +244,6 @@
   "Rollback failed. See the log for details.": "Não foi possível reverter. Consulte o registo para mais detalhes.",
   "Skip this game for now (decide later)": "Ignorar este jogo por agora (decidir mais tarde)",
   "Synchronized/verified saves: {count}": "Jogos guardados sincronizados/verificados: {count}",
-  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Cópias de conflito do Syncthing (ignoradas; mantenha a versão correta e exclua o restante): {names}"
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Cópias de conflito do Syncthing (ignoradas; mantenha a versão correta e exclua o restante): {names}",
+  "Executables found in '{folder}':": "Executáveis encontrados em '{folder}':"
 }

@@ -244,5 +244,6 @@
   "Rollback failed. See the log for details.": "Gagal mengembalikan. Lihat log untuk detailnya.",
   "Skip this game for now (decide later)": "Lewati game ini untuk sekarang (putuskan nanti)",
   "Synchronized/verified saves: {count}": "Simpanan yang disinkronkan/diverifikasi: {count}",
-  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Salinan konflik Syncthing (diabaikan; simpan versi yang benar dan hapus sisanya): {names}"
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Salinan konflik Syncthing (diabaikan; simpan versi yang benar dan hapus sisanya): {names}",
+  "Executables found in '{folder}':": "Berkas eksekusi yang ditemukan di '{folder}':"
 }

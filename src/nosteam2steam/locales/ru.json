@@ -244,5 +244,6 @@
   "Rollback failed. See the log for details.": "Не удалось выполнить откат. Подробности в журнале.",
   "Skip this game for now (decide later)": "Пропустить эту игру сейчас (решить позже)",
   "Synchronized/verified saves: {count}": "Синхронизировано/проверено сохранений: {count}",
-  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Конфликтные копии Syncthing (игнорируются; оставьте нужную версию и удалите остальные): {names}"
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Конфликтные копии Syncthing (игнорируются; оставьте нужную версию и удалите остальные): {names}",
+  "Executables found in '{folder}':": "Исполняемые файлы, найденные в '{folder}':"
 }

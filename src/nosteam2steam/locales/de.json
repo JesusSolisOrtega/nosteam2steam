@@ -244,5 +244,6 @@
   "Rollback failed. See the log for details.": "Zurücksetzen fehlgeschlagen. Details stehen im Protokoll.",
   "Skip this game for now (decide later)": "Dieses Spiel vorerst überspringen (später entscheiden)",
   "Synchronized/verified saves: {count}": "Synchronisierte/geprüfte Spielstände: {count}",
-  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing-Konfliktkopien (ignoriert; behalten Sie die richtige Version und löschen Sie die übrigen): {names}"
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing-Konfliktkopien (ignoriert; behalten Sie die richtige Version und löschen Sie die übrigen): {names}",
+  "Executables found in '{folder}':": "Gefundene ausführbare Dateien in '{folder}':"
 }

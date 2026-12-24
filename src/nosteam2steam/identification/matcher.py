@@ -3,7 +3,6 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import os
-from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from nosteam2steam.config import (
@@ -15,7 +14,11 @@ from nosteam2steam.config import (
 )
 from nosteam2steam.identification.candidates import CandidateResolver
 from nosteam2steam.identification.data_manager import GameDataManager, is_launchable
-from nosteam2steam.identification.heuristics import is_installer_executable
+from nosteam2steam.identification.heuristics import (
+    clean_folder_name,
+    is_installer_executable,
+    rank_executables,
+)
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.platform import PlatformResolver
 from nosteam2steam.identification.scanner import (
@@ -169,7 +172,8 @@ class GameMatcher:
         ]
         if not exes:
             return None
-        exes.sort(key=lambda p: (len(Path(p).parts), len(Path(p).name)))
+        # The name closest to the folder's title first, as for identified games (§2.5).
+        exes = rank_executables(exes, clean_folder_name(folder))
         return {
             "folder_name": folder,
             "folder_path": folder_path,

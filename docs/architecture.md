@@ -548,6 +548,27 @@ CREATE INDEX IF NOT EXISTS idx_game_id_history_folder ON game_id_history (folder
 5. **Interface and CLI Exposure:**
    Exposed in the Save Manager GUI as a dedicated recovery strategy sub-dialog, and headless via `--restore-lost-saves [auto|historical|exhaustive]`.
 
+### 4.7 Comparison with the First Save Pipeline (≤ 1.1.2)
+
+The save manager of 1.1.2 (`backup_manager.py`, `backup_restore.py`, `create_backup.py`, `restore_lost_saves.py`) already had the design the current one keeps:
+
+- **Archives:** a game of the official GBM list is backed up as `<GBM name>/<GBM name>.7z` with GBM's `ID`; any other game gets one archive per Ludusavi save path, `<name> [<id>]/<name> [<id>].7z`, where `<id>` is the UUIDv5 of `"<name>_<path>"` (`generate_config_id`). The formula is unchanged, so archives made by any version, on any device, are found again (checked against an existing archive of a real library).
+- **Inventory** built from the manifests inside the archives, and **one archive per save path**: when several cover the same path, the one already in the sync record is used, otherwise the user chooses, the newest preselected (§4.5).
+- **Sync record** per game and archive with the state after the last synchronization; a missing local save is restored; a conflict shows dates, which side changed and whether there is a record.
+- **Lost saves:** a game without backups whose save is found in another Proton prefix gets a backup made from there, *without* a sync record, so the next synchronization restores it into the current prefix (§4.6). Checked end to end on a real library: a save left in an unknown prefix is restored into the game's prefix by the run that follows.
+- **Paths:** configuration-only Ludusavi paths and, for Windows games, paths of other systems are skipped; `<storeUserId>` folders are expanded; a folder named after the store App ID maps to the shortcut's prefix ID.
+
+What changed on purpose: both sides are compared by the hash of their *contents* (the first versions hashed the archive file and the local folder separately, so the two could not be compared with each other, and asked the user whenever either had changed since the record), so a change on one side only is applied without asking, and only changes on both sides, or no record, are a conflict; archives are rebuilt and verified instead of appended to (append mode could restore stale files, §4.3); restores take snapshots; registry saves; the inventory is invalidated by a fingerprint of the folder rather than after seven days; lost saves are first looked for in the prefixes of the game's earlier App IDs.
+
+Defects of the first versions, fixed in both:
+
+| Defect | ≤ 1.1.2 | Now |
+| :--- | :--- | :--- |
+| Game registered under another name than its GBM archive (*Battle Brothers (2017)* / *Battle Brothers*) | looked unbacked on every run: the archive was rewritten from the local save each time, losing other devices' progress | found by configuration ID (§4.5) |
+| GBM configuration by name | exact, then without punctuation | the second step had been lost with the SQLite catalog; *restored* |
+| Untagged save paths of another OS | used for Windows games (the Linux form of `<home>` is the real home) | skipped |
+| Store App ID in a GBM path | replaced anywhere, also inside other names | only a whole folder |
+
 ---
 
 ## 5. System Resiliency and Localization Subsystems

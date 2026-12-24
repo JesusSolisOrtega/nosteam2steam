@@ -312,20 +312,21 @@ Bottles is not a default: a bottle's games live in its `drive_c`, which the scan
 
 ### 3.1 Mathematical AppID and Shortcut ID Computation
 
-Steam calculates shortcut identifiers using a combination of 32-bit CRC32 checksums and bitwise operations:
+Steam calculates shortcut identifiers using a combination of 32-bit CRC32 checksums and bitwise operations (`steam/ids.py`):
 
-1. **Base CRC32 Calculation:**
+1. **Short AppID:**
    Given the shortcut target executable path $T$ and the game display name $N$:
    $$K = T \mathbin{\Vert} N$$
    $$C = \text{CRC32}(K) \mid \mathtt{0x80000000}$$
-   $$\text{shortcut\_id} = C \pmod{2^{32}}$$
+   $C$ is the short AppID (`generate_short_app_id`). `shortcuts.vdf` stores it as a signed 32-bit integer, $C - 2^{32}$ (`generate_shortcut_id`).
 
-2. **64-bit Steam Grid AppID:**
-   Steam associates custom artwork (grid banners, posters, hero images) using a 64-bit unsigned identifier derived from the top 32 bits of the CRC32 checksum:
-   $$\text{top\_32} = C \gg 32$$
-   $$\text{grid\_app\_id} = (\text{top\_32} \ll 32) \mid \mathtt{0x02000000}$$
+2. **64-bit AppID:**
+   $$\text{app\_id\_long} = (C \ll 32) \mid \mathtt{0x02000000}$$
+   (`generate_app_id`; `long_app_id` from the short one).
 
-This calculation guarantees exact parity with Valve's desktop client conventions and SteamGridDB asset mapping.
+3. **Artwork names** (`grid.artwork_paths`): the artwork of a shortcut is named after the short AppID, in `userdata/<user>/config/grid/`: `{C}.jpg` (horizontal banner), `{C}p.jpg` (poster), `{C}_hero.jpg`, `{C}_logo.png`; and `icons/{C}.ico` or `.png`. The banner is also copied to `grid/{app_id_long}.jpg` for the old Big Picture mode.
+
+The same folders hold the artwork of Steam games (named after their store AppID) and of shortcuts made by the user or by other tools (Steam ROM Manager, EmuDeck). *Delete game images* in the cleanup menu (`dialogs.delete_games_images`, `grid.remove_shortcut_artwork`) deletes only the files named after an AppID NoSteam2Steam generated (current games and `game_id_history`, §3.5), in any of those forms and with any extension. Versions up to 2.0.1 emptied both folders. When the configuration and the images are deleted together, the images go first, while the configuration still lists the AppIDs.
 
 ### 3.2 Compatibility Tool Selection
 
@@ -1015,8 +1016,8 @@ flowchart LR
     Concat --> CRC["Compute 32-bit CRC32(K)"]
     CRC --> Mask["Set High Bit: Top = CRC | 0x80000000"]
     
-    Mask --> ID64["64-bit AppID (Modern Grid & SteamGridDB)<br/>(Top << 32) | 0x02000000"]
-    Mask --> IDShort["Short AppID (Proton compatdata & legacy)<br/>Top (Decimal String)"]
+    Mask --> ID64["64-bit AppID (old Big Picture banner)<br/>(Top << 32) | 0x02000000"]
+    Mask --> IDShort["Short AppID (Proton compatdata, artwork, icons)<br/>Top (Decimal String)"]
     Mask --> IDSigned["Signed 32-bit Shortcut ID (shortcuts.vdf appid)<br/>Top - 0x100000000"]
 ```
 
@@ -1027,16 +1028,13 @@ flowchart LR
    $$\text{CRC} = \text{binascii.crc32}(K)$$
    $$\text{Top} = \text{CRC} \mid \mathtt{0x80000000}$$
 
-2. **64-bit Grid AppID (`generate_app_id`):**
+2. **64-bit AppID (`generate_app_id`):**
    $$\text{AppID}_{64} = (\text{Top} \ll 32) \mid \mathtt{0x02000000}$$
-   Used by Steam Big Picture mode, SteamOS Game Mode, and SteamGridDB for assets:
-   - Poster / Vertical Capsule: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}p.jpg`
-   - Hero Banner: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}_hero.jpg`
-   - Logo: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}_logo.png`
+   NoSteam2Steam names only the copy of the horizontal banner for the old Big Picture mode after it: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}.jpg`. The poster, hero and logo are named after the short AppID (§3.1).
 
 3. **Short AppID (`generate_short_app_id`):**
    $$\text{AppID}_{\text{short}} = \text{Top}$$
-   Used by Valve to name compatibility prefixes:
+   Used by Valve to name compatibility prefixes and the shortcut's artwork (`grid/{AppID_short}p.jpg`, `_hero.jpg`, `_logo.png`, `.jpg`):
    $$\sim\texttt{/.local/share/Steam/steamapps/compatdata/}\{\text{AppID}_{\text{short}}\}\texttt{/}$$
    And legacy application icons:
    $$\sim\texttt{/.local/share/Steam/userdata/}\{U\}\texttt{/config/icons/}\{\text{AppID}_{\text{short}}\}\texttt{.ico}$$

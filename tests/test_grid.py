@@ -227,3 +227,49 @@ class TestArtworkMissCache(unittest.TestCase):
             download_image("https://example.invalid/b.jpg", target)
             download_image("https://example.invalid/b.jpg", target)
         self.assertEqual(mock_get.call_count, 2)
+
+
+class TestDeleteGameImages(unittest.TestCase):
+    def test_only_artwork_of_nosteam2steam_shortcuts_is_deleted(self):
+        """The grid and icons folders also hold the artwork of Steam games and of shortcuts
+        made by the user or other tools (Steam ROM Manager); only ours is deleted, also
+        the artwork of an AppID a game had before."""
+        from nosteam2steam import dialogs
+        from nosteam2steam.steam.ids import generate_app_id, generate_short_app_id
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = UserStateDatabase(str(Path(tmp) / "state.sqlite3"), auto_migrate=False)
+            exe, old_exe = "/games/Iratus/Iratus.exe", "/games/Iratus/bin/Iratus.exe"
+            short, long_id = generate_short_app_id(exe, "Iratus"), generate_app_id(exe, "Iratus")
+            old_short, old_long = generate_short_app_id(old_exe, "Iratus"), generate_app_id(old_exe, "Iratus")
+            db.save_steam_shortcuts({
+                "Iratus": {"install_dir": "Iratus", "exe_path": exe, "app_id_short": short, "app_id_long": long_id}
+            })
+            db.record_id_association("Iratus", "steam_short", old_short)
+            foreign_short = generate_short_app_id("/roms/snes/game.sfc", "SNES Game")
+            foreign_long = generate_app_id("/roms/snes/game.sfc", "SNES Game")
+
+            config = Path(tmp) / "userdata" / "123" / "config"
+            ours = [
+                f"grid/{short}.jpg", f"grid/{short}p.jpg", f"grid/{short}_hero.jpg", f"grid/{short}_logo.png",
+                f"grid/{short}.json", f"grid/{long_id}.jpg", f"icons/{short}.ico",
+                f"grid/{old_short}p.jpg", f"grid/{old_long}.jpg", f"icons/{old_short}.png",
+            ]
+            kept = [
+                "grid/588650.jpg", "grid/588650p.png", "grid/588650_hero.jpg", "grid/588650_logo.png",
+                f"grid/{foreign_short}p.png", f"grid/{foreign_long}.png", f"icons/{foreign_short}.png",
+                f"grid/{short}_notes.txt", "grid/readme.txt",
+            ]
+            for rel in ours + kept:
+                (config / rel).parent.mkdir(parents=True, exist_ok=True)
+                (config / rel).write_bytes(b"x")
+
+            with patch.object(dialogs, "STEAM_USERDATA_DIR", str(Path(tmp) / "userdata")), \
+                 patch.object(dialogs, "get_current_user", return_value="123"), \
+                 patch("nosteam2steam.user_state.get_user_state_db", return_value=db):
+                self.assertTrue(dialogs.delete_games_images())
+
+            remaining = sorted(str(p.relative_to(config)) for p in config.rglob("*") if p.is_file())
+            self.assertEqual(remaining, sorted(kept))
+            db.close()

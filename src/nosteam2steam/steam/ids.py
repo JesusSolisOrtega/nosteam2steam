@@ -13,6 +13,12 @@ def generate_preliminary_id(exe: str, app_name: str) -> int:
     return (top << 32) | 0x02000000
 
 
+def long_app_id(app_id_short: int) -> int:
+    """The 64-bit AppID of a shortcut from its short AppID, as generate_preliminary_id
+    builds it (Steam names the Big Picture banner after it)."""
+    return ((int(app_id_short) & 0xFFFFFFFF) << 32) | 0x02000000
+
+
 def generate_app_id(exe: str, app_name: str) -> str:
     """Returns full 64-bit unsigned AppID as string."""
     return str(generate_preliminary_id(exe, app_name))

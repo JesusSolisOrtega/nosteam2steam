@@ -3,15 +3,17 @@
 import json
 import logging
 import os
+import re
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote
 
 import requests
 
 from nosteam2steam.atomic import atomic_write
 from nosteam2steam.steam.icon_extractor import extract_icon
+from nosteam2steam.steam.ids import long_app_id
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +263,44 @@ def artwork_paths(app_id_short: str, user_config_dir: str) -> Dict[str, str]:
         "logo": os.path.join(grid_path, f"{app_id_short}_logo.png"),
         "library_600x900": os.path.join(grid_path, f"{app_id_short}p.jpg"),
     }
+
+
+# <id>.<ext>, <id>p.<ext>, <id>_hero.<ext>, <id>_logo.<ext>: the names Steam gives the
+# artwork of an app (and the logo position file <id>.json).
+_GRID_FILE = re.compile(r"^(\d+)(?:p|_hero|_logo)?\.[A-Za-z0-9]+$")
+_ICON_FILE = re.compile(r"^(\d+)\.[A-Za-z0-9]+$")
+
+
+def remove_shortcut_artwork(user_config_dir: str, app_ids_short: Iterable[int]) -> bool:
+    """Deletes the grid images and icons of the given shortcuts (their short AppIDs; the
+    Big Picture banner is named after the 64-bit AppID). The folders also hold the
+    artwork of Steam games and of shortcuts made by the user or other tools (Steam ROM
+    Manager, EmuDeck), which is kept. Returns False if a file could not be deleted."""
+    shorts = {int(a) & 0xFFFFFFFF for a in app_ids_short}
+    owned = {str(a) for a in shorts} | {str(long_app_id(a)) for a in shorts}
+    success = True
+    for folder, pattern in (("grid", _GRID_FILE), ("icons", _ICON_FILE)):
+        folder_path = os.path.join(user_config_dir, folder)
+        try:
+            names = os.listdir(folder_path)
+        except FileNotFoundError:
+            continue
+        except OSError as e:
+            logger.error(f"Error reading {folder_path}: {e}")
+            success = False
+            continue
+        for name in names:
+            match = pattern.match(name)
+            path = os.path.join(folder_path, name)
+            if not match or match.group(1) not in owned or not os.path.isfile(path):
+                continue
+            try:
+                os.remove(path)
+                logger.info(f"Deleted: {path}")
+            except OSError as e:
+                logger.error(f"Error deleting {path}: {e}")
+                success = False
+    return success
 
 
 def existing_artwork(app_id_short: str, user_config_dir: str) -> set:

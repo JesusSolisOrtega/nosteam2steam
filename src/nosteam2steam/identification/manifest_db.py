@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 import json
 import logging
+import re
 import sqlite3
 import threading
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -17,6 +18,11 @@ __all__ = [
     "InstallDirMapping",
     "build_manifest_database",
 ]
+
+
+def _alphanumeric(name: str) -> str:
+    """A name lowercased without punctuation or spaces, as the backup tools compare names."""
+    return re.sub(r"[^\w]", "", str(name or "").lower())
 
 
 def _format_gbm_config_row(row: Tuple[Any, ...]) -> Dict[str, Any]:
@@ -180,6 +186,17 @@ class ManifestDatabase:
         if alt_entry and alt_entry.get("gbm_config"):
             return alt_entry["gbm_config"]
 
+        # As the first versions did: the same name without punctuation or spaces
+        # ("Iratus Lord of the Dead" / "Iratus: Lord of the Dead"). The list is small.
+        wanted = _alphanumeric(name)
+        if wanted:
+            cur.execute(
+                "SELECT game_name, gbm_id, process_name, windows_path, is_folder, file_type, exclude_list, os, tags_json "
+                "FROM gbm_configs ORDER BY rowid"
+            )
+            for row in cur.fetchall():
+                if _alphanumeric(row[0]) == wanted:
+                    return _format_gbm_config_row(row)
         return None
 
     def get_xml_game_name(self, stem: str) -> Optional[str]:

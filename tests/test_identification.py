@@ -466,6 +466,11 @@ class TestIdentificationComponents(unittest.TestCase):
             self.assertEqual(entry["game_name"], "Baldur's Gate 3")
             # A cycle of aliases has no game to point to: the entries stay as they are.
             self.assertIsNotNone(repo.get_by_name("Loop A"))
+            # A GBM name written with other punctuation or spacing, as the first versions matched.
+            gbm = repo.get_gbm_config_by_name("Baldurs Gate III")
+            assert gbm is not None
+            self.assertEqual(gbm["original_name"], "Baldur's Gate III")
+            self.assertIsNone(repo.get_gbm_config_by_name("Baldur's Gate II"))
             repo.close()
 
     def test_manifest_database_from_an_older_version_is_rebuilt(self):

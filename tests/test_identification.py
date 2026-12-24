@@ -691,6 +691,47 @@ class TestIdentificationComponents(unittest.TestCase):
         # Backups would look the configuration up by the Lutris title and miss it.
         self.assertEqual(results["Game"]["gbm_config"], gbm_config)
 
+    def test_lutris_result_is_chosen_by_store_id_or_alternative_name(self):
+        from unittest.mock import patch
+
+        from nosteam2steam.identification.lutris import LutrisDataEnhancer
+
+        catalog = {
+            "iratus lord of the dead": [
+                {"name": "Iratus: Necromancer Edition", "slug": "iratus-necromancer-edition"},
+                {
+                    "name": "Iratus: Lord of the Dead",
+                    "slug": "iratus-lord-of-the-dead",
+                    "provider_games": [
+                        {"service": "gog", "slug": "1447412730"},
+                        {"service": "steam", "slug": "807120"},
+                    ],
+                },
+            ],
+            "witcher 3": [
+                {"name": "The Witcher 3 REDkit", "slug": "the-witcher-3-redkit"},
+                {"name": "The Witcher 3: Wild Hunt", "slug": "the-witcher-3-wild-hunt",
+                 "aliases": [{"slug": "witcher-3", "name": "Witcher 3"}]},
+            ],
+        }
+        queries = []
+
+        def search(term, session=None):
+            queries.append(term)
+            return catalog.get(term.lower(), [])  # like the real API: store IDs find nothing
+
+        found = {
+            "Iratus": {"game_name": "Iratus Lord of the Dead", "exe_path": "/g/i.exe", "steam_id": "807120",
+                       "gog_id": "1447412730"},
+            "W3": {"game_name": "Witcher 3", "exe_path": "/g/w.exe"},
+        }
+        with patch("nosteam2steam.identification.lutris.search_lutris_games", side_effect=search):
+            results = LutrisDataEnhancer(found).enhance_with_lutris_data()
+        self.assertEqual((results["Iratus"]["name"], results["Iratus"]["source"]), ("Iratus: Lord of the Dead", "Lutris"))
+        self.assertEqual((results["W3"]["name"], results["W3"]["source"]), ("The Witcher 3: Wild Hunt", "Lutris"))
+        # One search per game: searching a store ID never finds anything.
+        self.assertEqual(sorted(queries), ["Iratus Lord of the Dead", "Witcher 3"])
+
 
 
 class TestRobustnessRegressions(unittest.TestCase):

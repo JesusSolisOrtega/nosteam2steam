@@ -235,11 +235,13 @@ To eliminate redundant directory walks and fragmented execution phases, `nosteam
 5. **Title Resolution:** an exact catalog title equal to the folder name (raw or cleaned of release tags), then fuzzy matching: words of the folder and executable names fetch candidates (`get_fuzzy_matches_by_tokens`, ranked by shared words), and each candidate is scored against the *whole* titles (§2.4).
 6. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
 
-### 2.8 Lutris Provider Early-Exit Optimization
+### 2.8 Lutris Lookup
 
-In `nosteam2steam.identification.lutris.LutrisDataEnhancer`, query execution incorporates high-confidence early termination:
-- **Canonical Slug Match:** When a title provides a known `lutris_id`, querying `query_lutris_game_by_slug` returns the exact Lutris entry directly, immediately bypassing subsequent HTTP requests for Steam ID, GOG ID, or title searches.
-- **Provider ID Verification:** Resolving Steam or GOG identifiers via `_search_provider_candidates` verifies matching service slugs directly, aborting broad fuzzy search queries when an exact match is confirmed.
+`nosteam2steam.identification.lutris.LutrisDataEnhancer._get_lutris_data` finds the Lutris entry of an identified game with at most two requests:
+- **Catalog slug:** when the catalog gives a `lutris_id`, `query_lutris_game_by_slug` returns that entry and nothing else is requested.
+- **Title search:** otherwise one search by the game's title. The Lutris search matches titles only: a Steam or GOG ID returns no results (checked with `588650`, `1145360` and `1940986061`), and the `steamid`/`gogid` query parameters are ignored. Among the results, the one whose `provider_games` lists the game's Steam ID, then its GOG ID, is taken (`provider_ids`; a game may list several GOG IDs); else one whose name or alternative name (`aliases`, `lutris_names`) equals the title, the best of them by `_find_best_match`. The store ID finds the game when Lutris spells the title otherwise (*Iratus Lord of the Dead* / *Iratus: Lord of the Dead*).
+
+The game detail page (`/api/games/<slug>`) leaves `provider_games` empty and gives `steamid` instead; `provider_ids` reads both forms. Manual addition ranks its Lutris results with the same helper (§2.6).
 
 ### 2.9 Ludusavi Catalog Lookups
 

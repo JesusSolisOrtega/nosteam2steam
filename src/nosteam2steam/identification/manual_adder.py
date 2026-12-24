@@ -25,6 +25,7 @@ from nosteam2steam.identification.heuristics import (
 from nosteam2steam.identification.lutris import (
     create_lutris_session,
     format_lutris_game_data,
+    provider_ids,
 )
 from nosteam2steam.identification.lutris import (
     search_lutris_games as _lutris_search,
@@ -150,18 +151,6 @@ def _comparable_title(title: str) -> str:
     return " ".join(words)
 
 
-def _store_ids_of(result: Dict[str, Any]) -> Dict[str, str]:
-    ids = {
-        str(p.get("service", "")).lower(): str(p.get("slug", ""))
-        for p in result.get("provider_games") or []
-        if isinstance(p, dict)
-    }
-    for service in ("steam", "gog"):
-        if result.get(f"{service}id"):
-            ids.setdefault(service, str(result[f"{service}id"]))
-    return ids
-
-
 def rank_lutris_results(
     results: List[Dict[str, Any]], references: List[str], store_ids: Optional[Dict[str, str]] = None
 ) -> List[Dict[str, Any]]:
@@ -180,8 +169,8 @@ def rank_lutris_results(
     def sort_key(item: Tuple[int, Dict[str, Any]]) -> Tuple[bool, int, float, int]:
         index, result = item
         name = _comparable_title(str(result.get("name", "")))
-        ids = _store_ids_of(result)
-        same_store_id = any(ids.get(service) == value for service, value in wanted.items())
+        ids = provider_ids(result)
+        same_store_id = any(value in ids.get(service, ()) for service, value in wanted.items())
         score = max((simple_match_score(name, ref) for ref in refs), default=0)
         ratio = max((SequenceMatcher(None, name, ref).ratio() for ref in refs), default=0.0)
         return (not same_store_id, -score, -ratio, index)

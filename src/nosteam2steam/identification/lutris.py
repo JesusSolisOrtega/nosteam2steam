@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 
 import requests
@@ -187,13 +187,37 @@ def format_lutris_game_data(
     }
 
 
+def provider_ids(result: Dict[str, Any]) -> Dict[str, Set[str]]:
+    """Store IDs of a Lutris game by service. A game can have several (two GOG IDs for
+    two editions). Search results list them in ``provider_games``; the game detail page
+    leaves that empty and gives ``steamid`` / ``gogid`` instead."""
+    ids: Dict[str, Set[str]] = {}
+    for provider in result.get("provider_games") or []:
+        if isinstance(provider, dict) and provider.get("service") and provider.get("slug"):
+            ids.setdefault(str(provider["service"]).lower(), set()).add(str(provider["slug"]))
+    for service in ("steam", "gog"):
+        if result.get(f"{service}id"):
+            ids.setdefault(service, set()).add(str(result[f"{service}id"]))
+    return ids
+
+
+def lutris_names(result: Dict[str, Any]) -> Set[str]:
+    """The lowercased name and alternative names of a Lutris game."""
+    names = {str(result.get("name", "")).strip().lower()}
+    for alias in result.get("aliases") or []:
+        name = alias.get("name") if isinstance(alias, dict) else alias
+        if isinstance(name, str) and name.strip():
+            names.add(name.strip().lower())
+    names.discard("")
+    return names
+
+
 def _match_by_provider(
     candidates: List[Dict[str, Any]], service: str, target_slug: str
 ) -> Optional[Dict[str, Any]]:
     for c in candidates:
-        for p in c.get("provider_games", []):
-            if p.get("service") == service and str(p.get("slug")) == target_slug:
-                return c
+        if target_slug in provider_ids(c).get(service, set()):
+            return c
     return None
 
 
@@ -230,36 +254,31 @@ class LutrisDataEnhancer:
             ),
         )
 
-    def _search_provider_candidates(
-        self, term: str, search_by: str
-    ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
-        service = search_by.replace("id", "")
-        results = search_lutris_games(term, session=self.session)
-        exact = [
-            r
-            for r in results
-            if any(p.get("service") == service and str(p.get("slug")) == term for p in r.get("provider_games", []))
-        ]
-        return (exact[0] if exact else None), results
-
     def _get_lutris_data(self, game_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """The Lutris entry of a game: by the catalog's Lutris slug, else among the results
+        of a search by title, the one with the game's Steam or GOG ID, else one named like
+        the game (or with that alternative name).
+
+        The Lutris search only matches titles: searching a store ID returns nothing, so it
+        is not searched. Store IDs pick the right result even when Lutris names the game
+        otherwise ("Iratus Lord of the Dead" / "Iratus: Lord of the Dead").
+        """
         if slug := str(game_data.get("lutris_id", "")).strip():
             if match := query_lutris_game_by_slug(slug, session=self.session):
                 return match
 
-        for field, s_type in [("steam_id", "steamid"), ("gog_id", "gogid")]:
-            if term := str(game_data.get(field, "")).strip():
-                exact, _ = self._search_provider_candidates(term, s_type)
-                if exact:
-                    return exact
-
-        if name := str(game_data.get("game_name", "")).strip():
-            results = search_lutris_games(name, session=self.session)
-            lower_name = name.lower()
-            matching = [r for r in results if r.get("name", "").strip().lower() == lower_name]
-            if matching:
-                return self._find_best_match(game_data, matching)
-
+        name = str(game_data.get("game_name", "")).strip()
+        if not name:
+            return None
+        results = search_lutris_games(name, session=self.session)
+        for field, service in (("steam_id", "steam"), ("gog_id", "gog")):
+            if store_id := str(game_data.get(field) or "").strip():
+                if match := _match_by_provider(results, service, store_id):
+                    return match
+        lower_name = name.lower()
+        matching = [r for r in results if lower_name in lutris_names(r)]
+        if matching:
+            return self._find_best_match(game_data, matching)
         return None
 
     def _process_single_game(self, folder: str, game_data: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:

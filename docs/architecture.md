@@ -123,11 +123,12 @@ flowchart TD
 
     subgraph Backup ["3. Save Synchronization"]
         N["GBM / Ludusavi Save Paths"] --> O["PathConverter (Proton ext4 Normalization)"]
-        O --> P["SHA-256 State Evaluator"]
-        P --> Q{"Conflict Analysis"}
-        Q -->|In Sync| R["No-op"]
-        Q -->|Backup Newer| S["Restore Archive"]
-        Q -->|Local Newer| T["Atomic .7z Writer & .bak Rotation"]
+        O --> P["Content hashes + sync record"]
+        P --> Q{"plan_sync (three-way)"}
+        Q -->|Unchanged| R["No-op"]
+        Q -->|Backup changed| S["Staged restore + local snapshot"]
+        Q -->|Local changed| T["Staged .7z write + version rotation"]
+        Q -->|Both changed| U["Ask (GUI) / skip and report (headless)"]
     end
 ```
 
@@ -155,7 +156,9 @@ To maintain bounded $O(K)$ traversal cost (where $K$ represents the count of can
 Before executing deep manifest or catalog searches, the platform resolver performs constant-time $O(1)$ probes in the game root folder:
 - **GOG Game Manifest:** Direct check for `goggame-*.info`. If present, title, game ID, and launcher executable are read directly from JSON.
 - **Steam AppID File:** Direct check for `steam_appid.txt`. If present, the numerical AppID is mapped to existing Steam catalog data.
-- **Auxiliary Manifests:** Files such as `.ini`, `.cfg`, and `.json` are evaluated up to a bounded maximum depth ($D \le 2$).
+- **Auxiliary Manifests:** `appid=` patterns (and an `appid` key in JSON) in `.ini`, `.txt`, `.cfg` and `.json` files: every such file up to depth $D \le 2$, then, deeper, only files in a folder that holds an executable. Steam emulator configs (`steam_emu.ini` and the like) sit next to the executable, which Unreal games keep three levels down (`<Game>/Binaries/Win64`). Files over 1 MB are not read: they are game data. The first versions read every such file at any depth.
+
+A store ID found on disk is not always in the catalog: IDs the catalog does not have (a Space Haven copy carries `3928990`, while the catalog knows the game as `979110`), games newer than the manifest, and the placeholder `480`. App ID `480` is Valve's *Spacewar* test app, a common placeholder in test builds and Steam emulator setups; it is in the catalog, so looking it up would name every such game "Spacewar". `PlatformResolver` therefore skips `PLACEHOLDER_STEAM_APPIDS` and, when the ID lookup fails, looks the game up by the title from the platform file and by the folder name (raw, then cleaned of release tags, §2.10). A match by name takes the catalog's store IDs and attaches its save paths and GBM configuration. Without this fallback such games were identified without them; backups still found the save paths by name, but only when the game's name was a catalog title.
 
 ### 2.4 Stem Disambiguation for Generic Binary Names
 
@@ -169,21 +172,35 @@ if stem.lower() in GENERIC_EXECUTABLE_STEMS:
         # Reject candidate to avoid false-positive catalog misidentification
         continue
 ```
-This guarantees that an executable named `Game.exe` inside a directory `/Games/Hades/` is not falsely classified as an unrelated historical title whose primary binary was also cataloged as `Game.exe`.
+This guarantees that an executable named `Game.exe` inside a directory `/Games/Hades/` is not falsely classified as an unrelated historical title whose primary binary was also cataloged as `Game.exe`. `java` and `javaw` are generic stems as well: 31 catalog games launch a bundled `jre*/bin/javaw.exe`, so that executable only identifies a game whose title fits the folder name.
+
+`simple_match_score` (`heuristics.py`) compares normalized titles (lowercase, punctuation and separators collapsed to single spaces):
+
+| Relation | Score | Example |
+| :--- | :---: | :--- |
+| Same title | 100 | `Space Haven` / `space haven` |
+| Same title, different spacing | 95 | `DeadCells` / `Dead Cells` |
+| One title inside the other, on whole words | $60 + 30 \cdot \frac{\lvert short \rvert}{\lvert long \rvert}$ | `Hades` / `Hades II` → 78; `Deep` / `Menace from the Deep` → 66 |
+| Otherwise, shared words | $80 \cdot \frac{\lvert common \rvert}{\max(\lvert words \rvert)}$ | `Menace from the Deep` / `7th Deep` → 20 |
+
+Containment never counts inside a word (`Hades` does not match `Shades`). A fuzzy catalog match needs `FUZZY_ACCEPT_SCORE` (70), so a single shared word is never enough on its own.
 
 ### 2.5 Binary Selection and Architecture Ranking
 
-When multiple candidate executables exist within a game directory, the ranking algorithm selects the optimal target based on binary architecture and graphics API markers:
-$$\text{Rank}(E) = w_{\text{arch}} + w_{\text{api}} - w_{\text{demote}}$$
-- **Architecture Weight ($w_{\text{arch}}$):** Prioritizes 64-bit targets (`x64`, `64`, `win64`, `x86_64`) over 32-bit targets (`x86`, `win32`, `32`).
-- **Graphics API Weight ($w_{\text{api}}$):** Prioritizes explicit Vulkan targets (`vk`, `vulkan`) over standard DirectX targets.
-- **Demotion Penalty ($w_{\text{demote}}$):** Penalizes secondary tools (`crashreport`, `unins000`, `helper`, `setup`, `config`).
+Executables treated as non-games are discarded before any matching (`is_ignored_executable`): the exact names in `config.IGNORED_FILES` (redistributables, tools, Java helpers, and generic names such as `launcher` or `updater`) and the installer patterns of `is_installer_executable`: uninstallers (`unins<digits>`, `uninstall`), installers (`setup`, GOG offline installers `setup_<slug>_<version>_(<id>).exe`, `dxwebsetup`), redistributables (`*redist*`, `dotnetfx*`) and engine crash reporters (`UnityCrashHandler64`, `CrashReportClient`, `crashpad_handler`). A folder that only holds an installer is not a game. Only the installer patterns are certain: `IGNORED_FILES` also holds names that are the real entry point of some games, so the unmatched-candidate list (§2.6) uses the patterns alone.
+
+The executable is then chosen in one of two ways:
+
+1. **From a catalog launch path** (`paths.select_best_path`): the launch paths of the matched entry are ranked by OS and bitness conditions (`sort_launch_paths`), which drops macOS bundles (`*.app`) and paths whose conditions are all macOS (`Game.app/Contents/MacOS/Game`, about 4,000 in the manifest); architecture variants of the file name are generated (`x64`/`x86`/`win64`/`win32`/`x64vk`/`x86vk`), and among the variants present on disk the one matching the host bitness wins, preferring Vulkan builds when Vulkan is available. `vulkaninfo` is only run when a Vulkan variant is among the candidates, and its answer is cached for the process; when it is not installed (it comes with the optional vulkan-tools package), Vulkan drivers in `/usr/share/vulkan/icd.d` count as support.
+2. **By name** (`heuristics.rank_executables`), when there is no usable launch path: the cleaned executable name (launcher and architecture affixes removed, `CamelCase` split) is scored against the game title with `simple_match_score`; ties go to the shallower path, then to non-generic names, then alphabetically, so the choice is stable. A GOG `goggame-*.info` primary play task is used directly when present.
+
+Once a game is registered, its executable is kept on later runs while it still exists, lies in the same game folder and is not an installer or tool (`data_manager.keep_known_executable`). The Steam shortcut AppID is derived from the executable path, and Proton keeps one prefix per AppID: switching to another executable of the same game, because heuristics improved or a new `*.console.exe` appeared, would leave a duplicate shortcut (the old one is not pruned while its executable exists) and move the game to a new prefix. Saves would survive that move, through the backup sync and the identifier history used by lost-save recovery (§4.6), but the duplicate would not go away. Games added manually are never re-identified.
 
 ### 2.6 Unmatched Candidate Cataloging and Guided Manual Registration
 
-When a game directory is traversed but fails to achieve an automated catalog match, `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, filtering out setup, uninstaller, and engine crash handlers.
+A folder whose executables match no catalog entry is not registered automatically: a wrong guess would create a Steam shortcut, with Proton configured, that the user never confirmed. `nosteam2steam.identification.matcher.GameMatcher` inspects the directory structure up to a bounded depth ($D \le 3$) to identify prospective executable binaries, excluding only installers, uninstallers, redistributables and crash reporters (`is_installer_executable`; a name such as `Launcher.exe` stays, the user decides), and offers the folder in the manual addition assistant. Its executables are ordered as for identified games (`rank_executables`, §2.5: the name closest to the folder's title first, then the shallowest); the shortest name used to come first, which could be a helper (`Run.exe`). Folders of games already registered, by the user or by older versions that registered unknown games, are not offered again while those games can get a shortcut (§3.5).
 
-Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3` (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
+Discovered candidates are persisted into the `unmatched_candidates` table of `user_state.sqlite3`, replacing only the candidates of the sync folder just scanned (identification runs once per sync folder, and a folder that no longer has candidates has its old ones cleared) (with optional debug export to `unmatched_candidates.json` when `NOSTEAM2STEAM_DEBUG_JSON=1`):
 ```json
 [
   {
@@ -196,24 +213,98 @@ Discovered candidates are persisted into the `unmatched_candidates` table of `us
 ```
 
 The manual addition assistant (`nosteam2steam.identification.manual_adder.manual_add_game`) ingests this catalog at launch:
-1. **Interactive Candidate Selection:** Presents detected unassigned titles directly to the user in a graphical menu prior to prompting for file-browser navigation.
-2. **Transactional Catalog Eviction:** Upon successful registration and persistence of the game into `installed_games`, the corresponding executable entry is purged from `unmatched_candidates` via an indexed SQL `DELETE` query to prevent stale queue accumulation.
+1. **Interactive Candidate Selection:** Presents detected unassigned titles directly to the user in a graphical menu prior to prompting for file-browser navigation. A folder with several executables (the game and its tools, 32 and 64-bit builds) then lists them, relative to the folder, the most likely first, with the file browser as the last option.
+2. **Suggested title:** from the game's own files when they name it (`goggame-*.info`; a Steam App ID from `steam_appid.txt` or a config file, §2.3, looked up in the catalog; a Unity game's `<Exe>_Data/app.info`, whose second line is the product name), otherwise the cleaned executable name (§2.5). App ID `480` is ignored.
+3. **Lutris search with variants** (`title_search_variants`): Lutris finds titles by the words they contain, so `Witcher3` and *Darksiders 3* (listed as *Darksiders III*) return nothing. The typed title, the suggested title and the executable's name are searched, each also with letters and digits apart (`Witcher 3`) and without a trailing sequel number (`Darksiders`), up to six queries in parallel. A derived query of two letters (`FF` from `FF7`) is dropped; a typed one (`Ys`) is not.
+4. **Ranking** (`rank_lutris_results`): results are merged by slug; those whose Steam or GOG ID is the one found in the game's files come first, then the closest title to the typed title, the suggested title or the executable name (`simple_match_score`, then `difflib` as a tie-breaker), with roman numerals read as digits, so *Darksiders III* comes before *Darksiders 4* for *Darksiders 3*.
+5. **Choice:** the user picks a result, searches another title (the dialog reopens with the last one) or registers the typed title without catalog data. With no result the dialog still asks; it used to register the typed title silently.
+6. **Save paths and GBM configuration:** looked up by the chosen game's Steam or GOG ID (exact), then by title, then by the executable's name, except for generic or tool names (`game.exe`, `launcher.exe`, `javaw.exe`), which belong to some other catalog game.
+7. **Key:** the game is stored under its top-level folder in the innermost sync folder that holds it, the same key identification uses, which is also the `install_dir` that `<base>` save paths are resolved from (§4.2). Outside the sync folders, the nearest ancestor that is not a binaries folder (`bin`, `x64`, `Win64`, `Binaries`...). The executable's own folder was used before: every Unreal game was stored as `Win64`, each one replacing the previous one. When another game added by hand already has the key (two games in one folder), the new one is stored as `<folder> (<title>)`; an identified entry under the key, or one of the same game, is replaced, since the user is correcting it.
+8. **Transactional Catalog Eviction:** Upon successful registration and persistence of the game into `installed_games`, the corresponding executable entry is purged from `unmatched_candidates` via an indexed SQL `DELETE` query to prevent stale queue accumulation. So is the candidate of the folder holding the executable, when another of its executables was chosen or browsed to; the next identification would leave the registered folder out anyway.
+
+Most of these steps restore the bash assistant of the first versions (`identify_game/src`), which searched slug variants of the executable name in parallel, removed trailing numbers and roman numerals, merged duplicates, ranked by edit distance to the executable name and offered to retry with another name. It also read an App ID and a title from the game's files, but only to set a priority: the App ID's was compared with result titles, so it never applied, and the title's was sorted in reverse, putting the matching result last. Neither was searched. Here the title is searched, and a result with the App ID comes first.
 
 ### 2.7 Unified Single-Pass Confidence Cascade
 
 To eliminate redundant directory walks and fragmented execution phases, `nosteam2steam.identification.matcher.GameMatcher` executes a unified single-pass folder resolution pipeline:
 
-1. **Install Directory Matching (Level 0):** Immediate evaluation of root folder and shallow subdirectories against `ludusavi_install_dirs` via `process_root_folder`.
+1. **Install Directory Matching (Level 0):** Immediate evaluation of root folder and shallow subdirectories ($D \le 3$) against `ludusavi_install_dirs` via `process_root_folder`; the matched entry's launch paths select the executable (§2.5).
 2. **Explicit Manifest Fast-Probe ($O(1)$):** Immediate root inspection for `goggame-*.info` or `steam_appid.txt`. If present, resolution terminates conclusively without recursive directory traversal.
-3. **Platform Authoritative Resolution (100% Confidence):** Scans the memoized item list for explicit platform configurations (Steam, GOG, emulator metadata).
-4. **Batch Relational Manifest Resolution:** Candidate executables are evaluated via vectorized relational queries against `manifest.sqlite3` (`get_by_exes`, `get_xml_game_names`, and `get_fuzzy_matches_by_tokens`), executing single batch SQL queries rather than sequential per-binary round-trips.
-5. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved against manifest tables extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
+3. **Platform Authoritative Resolution:** Scans the memoized item list for explicit platform configurations (Steam, GOG, emulator metadata), with the name fallback of §2.3.
+4. **Catalog Executable Resolution:** Candidate executables are looked up in `manifest.sqlite3` in batch: GBM process names (`get_xml_game_names`), Ludusavi executable names (`get_by_exes`) and launch paths (§2.9), then the bundled Java runtime.
+5. **Title Resolution:** an exact catalog title equal to the folder name (raw or cleaned of release tags), then fuzzy matching: words of the folder and executable names fetch candidates (`get_fuzzy_matches_by_tokens`, ranked by shared words), and each candidate is scored against the *whole* titles (§2.4).
+6. **Zero-Disk Unmatched Triage:** Folders that cannot be resolved extract executable candidates directly from the in-memory item collection ($D \le 3$), bypassing secondary disk walks and persisting directly into `UserStateDatabase`.
 
-### 2.8 Lutris Provider Early-Exit Optimization
+### 2.8 Lutris Lookup
 
-In `nosteam2steam.identification.lutris.LutrisDataEnhancer`, query execution incorporates high-confidence early termination:
-- **Canonical Slug Match:** When a title provides a known `lutris_id`, querying `query_lutris_game_by_slug` returns the exact Lutris entry directly, immediately bypassing subsequent HTTP requests for Steam ID, GOG ID, or title searches.
-- **Provider ID Verification:** Resolving Steam or GOG identifiers via `_search_provider_candidates` verifies matching service slugs directly, aborting broad fuzzy search queries when an exact match is confirmed.
+`nosteam2steam.identification.lutris.LutrisDataEnhancer._get_lutris_data` finds the Lutris entry of an identified game with at most two requests:
+- **Catalog slug:** when the catalog gives a `lutris_id`, `query_lutris_game_by_slug` returns that entry and nothing else is requested.
+- **Title search:** otherwise one search by the game's title. The Lutris search matches titles only: a Steam or GOG ID returns no results (checked with `588650`, `1145360` and `1940986061`), and the `steamid`/`gogid` query parameters are ignored. Among the results, the one whose `provider_games` lists the game's Steam ID, then its GOG ID, is taken (`provider_ids`; a game may list several GOG IDs); else one whose name or alternative name (`aliases`, `lutris_names`) equals the title, the best of them by `_find_best_match`. The store ID finds the game when Lutris spells the title otherwise (*Iratus Lord of the Dead* / *Iratus: Lord of the Dead*).
+
+The game detail page (`/api/games/<slug>`) leaves `provider_games` empty and gives `steamid` instead; `provider_ids` reads both forms. Manual addition ranks its Lutris results with the same helper (§2.6).
+
+### 2.9 Ludusavi Catalog Lookups
+
+`manifest.sqlite3` is compiled from the Ludusavi manifest and the official GBM list (`manifest_compiler.py`). The tables that drive identification:
+
+- **`ludusavi_launch_paths`:** `launch:` keys with `<base>/` removed, lowercased. They are relative to the install folder, and 8529 of 63467 are nested (`bin/win64/game.exe`). The install folder can be any ancestor of the executable below the library folder (`Emberward.v1.0/Emberward.v1.0/Emberward.exe`), so `CandidateResolver._get_by_launch_path` tries every suffix of two or more components of the executable's path, longest first. The bare file name is left to `ludusavi_executables`.
+- **`ludusavi_install_dirs`:** `installDir` values, the folder a store installs into; compared with folder names in step 1 of the cascade.
+- **`ludusavi_names`:** titles and aliases, lowercased, for exact lookups. The manifest lists alternative titles as entries that only name the real one (`Aces: {alias: Aces and Adventures}`, 1141 of them): such an entry is not compiled as a game; its title, and its words in `ludusavi_fuzzy`, point to the game it names, following aliases of aliases (a cycle keeps its entries as they are). A GBM entry named like an alternative title (*Baldur's Gate III*) attaches to that game. These entries used to be compiled as games without save paths or IDs, and 363 real titles resolved to one of them. Entries with data of their own and an `alias` list keep both names.
+
+The compiler version is stored in the database (`PRAGMA user_version`, `MANIFEST_DB_VERSION`); a database built by an older compiler is rebuilt once, both when the manifests are refreshed and when the repository opens it, even if the manifests did not change. Manifests are downloaded again after 24 hours only when the server's `ETag` changed or its `Last-Modified` date (parsed as a date) is newer than the local copy; the current servers send only an `ETag`.
+- **`ludusavi_fuzzy`:** title words longer than two characters. Retrieval groups by game and orders by the number of distinct shared words before applying the limit. Common words would otherwise fill the limit with arbitrary games: `the` alone appears in 7630 titles.
+
+Executable paths are kept with their real casing, because they are launched on case-sensitive file systems; only lookup keys are lowercased. Save path placeholders and their Proton locations are listed in [`gbm-compatibility.md`](gbm-compatibility.md#5-ludusavi-paths-under-proton).
+
+### 2.10 Findings from Real Game Libraries
+
+Running the cascade on a real library (folders from stores, GOG installers and downloaded copies) surfaced these cases, all covered by `tests/test_identification.py`:
+
+| Folder | Problem | Behavior now |
+| :--- | :--- | :--- |
+| `Menace from the Deep` | the word `deep` alone matched *7th Deep* | offered for manual addition |
+| `Space Haven` | app ID `3928990` not in the catalog: identified without save paths, GBM config or catalog ID (backups found the paths later by name) | found by title |
+| `Baten Kaitos I & II HD Remaster` | folder-name words never used to find candidates: no catalog match | exact title match |
+| `Emberward.v1.0` | release tag in the folder name; executable path lowercased (did not exist on disk, so no shortcut) | release tags removed; real casing kept |
+| `Iratus Lord of the Dead GOG` (installer only) | GOG installer `setup_…_(47982).exe` registered as the game | not a game |
+| any folder with `steam_appid.txt` = `480` | would be named *Spacewar* | placeholder ignored, found by name |
+
+Release tags removed from folder names before title lookups (`clean_folder_name`): version tokens (`v1.0`, `v1.01.03`, `build123`), a parenthesized year (`(2017)`), and scene or store suffixes (`GOG`, `SteamRIP.com`, `Repack`, `Portable`, `FitGirl`, `DODI`, `ElAmigos`, `MULTI`, `PROPER`, `Goldberg`).
+
+Measured cost: identifying a library of about twenty folders takes under one second with a warm file system cache (cold MicroSD cards are slower, §2.1). A Java game with a bundled runtime holds about 6900 files; tree pruning (§2.2) and the shared `DirectoryCache` keep it to a single directory walk.
+
+### 2.11 Comparison with the First Identification Pipeline (≤ 1.1.2)
+
+Up to version 1.1.2, identification ran three passes over each sync folder: install folders (`find_root_directory`), platform files (`goggame-*.info`, `steam_appid.txt`, App ID patterns), then executables against the GBM and Ludusavi indexes, Java runtimes and titles. Each pass walked the game folder again: `_explore_directory_tree` was called from six places. A per-matcher `DirectoryCache` kept directory listings, so the disk was read once, but the tree was rebuilt on every call. Versions 1.2 to 2.0 merged the passes into the single cascade of §2.7, where one memoized tree (`DirectoryCache.get_tree`) is shared by the platform and candidate resolvers. Besides the deliberate differences in what is walked (links and pruned folders), the merge dropped some checks of the first pipeline; they are marked *restored* below and were brought back:
+
+| Aspect | ≤ 1.1.2 | Now |
+| :--- | :--- | :--- |
+| Tree walks per game folder | up to six | one, shared |
+| Symbolic links inside a game folder | followed (`Path.is_dir()` follows links) | skipped: Wine's `dosdevices/z:` points to `/` (§2.1). A game folder that is itself a link in the sync folder is still scanned |
+| Pruned folders | `IGNORED_DIRS` | also hidden folders, `*_Data`, asset folders (`content`, `paks`, `audio`, `drive_c`, `dosdevices`...) and `steamapps` (§2.2) |
+| App ID patterns in config files | every file, any depth | depth ≤ 2, then files next to an executable at any depth, ≤ 1 MB (§2.3, *restored* for the deep ones) |
+| Java runtimes (`jre`, `jre_x64`) | never found: the tree walker returned only files, and the lookup only looked at folders | found |
+| Executable path from GBM or Ludusavi matches | lowercased (`normalize_path`), so it did not exist on case-sensitive file systems | real casing |
+| macOS-only launch paths | skipped | skipped (*restored*) |
+| Vulkan without `vulkaninfo` | Vulkan drivers counted | counted (*restored*) |
+| Alternative titles in the manifest | indexed as games without data | lead to the real game (§2.9) |
+| Lutris metadata | fetched for every game on every run | fetched again only while incomplete (banner, cover or providers missing) |
+| Manual addition | bash assistant with search variants and ranking | Python assistant; variants, ranking and retry *restored* (§2.6) |
+| Default sync folders | `~/Games` and Heroic's install folders | also Lutris, `Games` folders next to Steam libraries and `Games` folders on mounted drives (§2.12) |
+
+The pruning and the skipped links miss a game whose only executable sits inside an asset-named folder or behind a link inside its folder: it is neither identified nor offered as a candidate, and has to be added by hand by browsing to the executable. `CandidateResolver._fast_probe` is not used by the cascade, which passes the shared tree instead.
+
+### 2.12 Default Sync Folders
+
+When `sync_folders.txt` is missing or empty, it is filled with the folders found by `folders.get_default_sync_folders`; a file that lists folders is never changed:
+
+- `~/Games`;
+- Heroic's install folders (`defaultInstallPath`, the parent folders of its installed GOG, Epic and Amazon games, and `~/Games/Heroic`);
+- Lutris's game folder (`game_path`, or `~/Games/lutris`);
+- a `Games` folder next to each Steam library;
+- on drives mounted under `/run/media`, `/media` and `/mnt` (as `<base>/<drive>` or `<base>/<user>/<drive>`), and on the Steam Deck's microSD card at `/run/media/mmcblk0p1`: a drive named `Games` or `Juegos`, or such a folder on a drive. A drive without one used to be added whole, so every folder on it was taken for a game, `steamapps` included.
+
+Bottles is not a default: a bottle's games live in its `drive_c`, which the scanner prunes, and they run with the bottle's runner, not with the Proton of a Steam shortcut. Versions 1.2 to 2.0 added the Bottles folder, where no game was found; its line can be removed from `sync_folders.txt`.
 
 ---
 
@@ -221,20 +312,21 @@ In `nosteam2steam.identification.lutris.LutrisDataEnhancer`, query execution inc
 
 ### 3.1 Mathematical AppID and Shortcut ID Computation
 
-Steam calculates shortcut identifiers using a combination of 32-bit CRC32 checksums and bitwise operations:
+Steam calculates shortcut identifiers using a combination of 32-bit CRC32 checksums and bitwise operations (`steam/ids.py`):
 
-1. **Base CRC32 Calculation:**
+1. **Short AppID:**
    Given the shortcut target executable path $T$ and the game display name $N$:
    $$K = T \mathbin{\Vert} N$$
    $$C = \text{CRC32}(K) \mid \mathtt{0x80000000}$$
-   $$\text{shortcut\_id} = C \pmod{2^{32}}$$
+   $C$ is the short AppID (`generate_short_app_id`). `shortcuts.vdf` stores it as a signed 32-bit integer, $C - 2^{32}$ (`generate_shortcut_id`).
 
-2. **64-bit Steam Grid AppID:**
-   Steam associates custom artwork (grid banners, posters, hero images) using a 64-bit unsigned identifier derived from the top 32 bits of the CRC32 checksum:
-   $$\text{top\_32} = C \gg 32$$
-   $$\text{grid\_app\_id} = (\text{top\_32} \ll 32) \mid \mathtt{0x02000000}$$
+2. **64-bit AppID:**
+   $$\text{app\_id\_long} = (C \ll 32) \mid \mathtt{0x02000000}$$
+   (`generate_app_id`; `long_app_id` from the short one).
 
-This calculation guarantees exact parity with Valve's desktop client conventions and SteamGridDB asset mapping.
+3. **Artwork names** (`grid.artwork_paths`): the artwork of a shortcut is named after the short AppID, in `userdata/<user>/config/grid/`: `{C}.jpg` (horizontal banner), `{C}p.jpg` (poster), `{C}_hero.jpg`, `{C}_logo.png`; and `icons/{C}.ico` or `.png`. The banner is also copied to `grid/{app_id_long}.jpg` for the old Big Picture mode.
+
+The same folders hold the artwork of Steam games (named after their store AppID) and of shortcuts made by the user or by other tools (Steam ROM Manager, EmuDeck). *Delete game images* in the cleanup menu (`dialogs.delete_games_images`, `grid.remove_shortcut_artwork`) deletes only the files named after an AppID NoSteam2Steam generated (current games and `game_id_history`, §3.5), in any of those forms and with any extension. Versions up to 2.0.1 emptied both folders. When the configuration and the images are deleted together, the images go first, while the configuration still lists the AppIDs.
 
 ### 3.2 Compatibility Tool Selection
 
@@ -243,7 +335,9 @@ SteamOS allows assigning specific Proton versions to individual non-Steam shortc
 1. **GE-Proton:** Parsed as tuples of integers:
    $$\text{Version}(\texttt{GE-Proton10-1}) = (10, 1) > \text{Version}(\texttt{GE-Proton9-25}) = (9, 25)$$
    This prevents lexicographical sort failures where `GE-Proton9-*` would erroneously supersede `GE-Proton10-*`.
-2. **Official Proton:** Evaluated with priority on `Proton Experimental`, followed by the highest numbered release (e.g., `Proton 9.0` over `Proton 8.0`).
+2. **Official Proton:** the highest numbered release (`Proton 10.0` over `Proton 9.0 (Beta)` over `Proton 8.0`), and `Proton Experimental` only when there is none. Experimental is a rolling branch that changes under installed games. This is the order the first versions meant; their pattern (`Proton - <version>`) matched no Steam folder, and versions 1.2 to 2.0 put Experimental first.
+
+GE-Proton, when installed, comes before both.
 
 ### 3.3 Portable Executable (PE) Icon Extraction
 
@@ -257,15 +351,33 @@ To provision application icons without requiring internet connectivity:
 
 During shortcut generation in `nosteam2steam.steam.shortcuts.add_games_to_shortcuts`, visual asset downloading is decoupled from binary VDF encoding. The preloader (`_preload_all_game_artwork`) dispatches artwork retrieval tasks across a thread worker pool (`ThreadPoolExecutor`), acquiring vertical capsules, hero banners, logos, and icon containers concurrently. This eliminates sequential network round-trip bottlenecks before writing `shortcuts.vdf`.
 
+Steam images come first among the candidates (then GOG, then Lutris). A game without a Steam provider is looked up in the Steam store search (`grid.search_steam_app_id`), and only a result among the first five with the same title (`simple_match_score` ≥ 95) is taken: the first result can be another game of a series (*Hollow Knight: Silksong* for *Hollow Knight*), a soundtrack or a remaster (*Baten Kaitos* only finds *Baten Kaitos I & II HD Remaster*), whose images would replace the right ones from Lutris.
+
+### 3.5 Removing Dead Shortcuts
+
+Shortcuts of games that can no longer be launched are removed automatically, so nobody has to delete them one by one, which is tedious in Steam Deck's game mode. The game records themselves stay in `installed_games` as history (identifier lineage, lost-save recovery, later detections); they just stop producing shortcuts.
+
+1. **Which games get a shortcut** (`data_manager.is_launchable`): the executable must exist, and a game identified automatically must not point to an installer or tool (`is_installer_executable`, §2.5: uninstallers, installers, redistributables, crash reporters), which older versions could register. A game added by the user keeps its executable whatever it is called. Only launchable games keep their folder out of the unmatched candidates: a folder whose record points to a missing file (such as the lowercased paths older versions stored) and that identification cannot match is offered for manual addition again.
+2. **Which shortcuts are removed** (`vdf_binary.get_valid_shortcuts`): only shortcuts whose AppID NoSteam2Steam generated (current games and `game_id_history`). Such a shortcut is removed when its executable is missing, whether the game was identified automatically or added by the user, unless it lives on a removable volume that is not mounted (`is_on_unavailable_volume`: `/run/media/<user>/<label>`, `/media`, `/mnt`), so taking the SD card out removes nothing. It is also removed when it points to an installer that is not the executable of a launchable game. Shortcuts created by the user or by other tools are never removed.
+
+Only the strict installer patterns are used here, not the broader `IGNORED_FILES` used during identification, which also holds names such as `launcher` that are the real entry point of some games.
+
 ---
 
 ## 4. Save Game & Backup Subsystem
 
 ### 4.1 GBM Archive Specification
 
-NoSteam2Steam conforms to the Game Backup Monitor (GBM) standard:
-- **Archive Format:** `.7z` container compressed with LZMA/LZMA2.
-- **Embedded Metadata:** Each archive stores a JSON metadata structure detailing original Windows paths, configuration identifiers, file modification timestamps, and game signatures.
+Archives follow Game Backup Monitor (GBM) so that they can be shared in both directions: NoSteam2Steam restores archives made by GBM on Windows, and GBM users can import the archives NoSteam2Steam writes (*Tools → Import → Backup Files*). The GBM behavior this section relies on, with references to GBM's source, is documented in [`gbm-compatibility.md`](gbm-compatibility.md).
+
+- **Archive format:** a solid `.7z` (LZMA2) whose members are the save files relative to the save folder, as GBM stores them, plus the manifest `_gbm_backup_metadata.xml` (stored first so it can be read without decompressing the save).
+- **Manifest:** the XML GBM serializes from its `BackupMetadata` class: `GBM_Backup/@AppVer`, `BackupData` (`ManifestID`, `DateUpdated` as Unix seconds, `UpdatedBy`, `IsDifferentialParent`, `DifferentialParent`) and `GameData` (the game configuration: `ID`, `Name`, `ProcessName`, `Parameter`, `Path`, `FolderSave`, `AppendTimeStamp`, `BackupLimit`, `FileType`, `ExcludeList`, `MonitorOnly`, `Comments`, `IsRegEx`, `RecurseSubFolders`, `OS`, `UseWindowTitle`, `Differential`, `DiffInterval`, `Tags`, `ConfigLinks`). GBM reads it with .NET `XmlSerializer`, so booleans are `true`/`false` and numbers are never empty.
+- **Each new version** gets a new `ManifestID`, the current `DateUpdated` and the device name in `UpdatedBy` (GBM writes the computer name). A full archive of a GBM *differential* game is marked `IsDifferentialParent`.
+- **`GameData` must be what GBM would use** (`backup/gbm_compat.py`): when importing, GBM looks the game up by `ID` and, if the core fields differ, *replaces the user's configuration* with the archive's. Therefore:
+  - archives written by GBM keep their `GameData` untouched;
+  - games of the official GBM list carry the list's `<Game>` element verbatim (looked up by `ID`, or by name and process when the save fields are identical, so a Ludusavi-derived game GBM users already have gets its official `ID`);
+  - other games get the path GBM's own Ludusavi import produces: GBM variables (`%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%`, `%Steam%`, `%SteamID3%`), Windows separators, `<base>` made relative to the executable folder, single files split into folder + `FileType`. The exact path NoSteam2Steam resolves is kept in `BackupData/NoSteam2SteamSource`, an element GBM ignores, together with the layout marker `NoSteam2SteamLayout`.
+- **Not interchangeable:** GBM backs up registry saves as standalone `.reg` files, while NoSteam2Steam stores them inside the `.7z`; GBM cannot import those. `RecurseSubFolders=false` is not honoured when NoSteam2Steam creates a backup (subfolders matching the filters are included); GBM restores such archives normally.
 
 ### 4.2 Proton Prefix Normalization and Path Conversion
 
@@ -280,71 +392,90 @@ Path conversions map environment variables to filesystem targets:
 | `<winAppData>` | `users/steamuser/AppData/Roaming` |
 | `<winLocalAppData>` | `users/steamuser/AppData/Local` |
 | `<winDocuments>` | `users/steamuser/Documents` |
-| `<winSavedGames>` | `users/steamuser/Saved Games` |
+| `<winLocalAppDataLow>` | `users/steamuser/AppData/LocalLow` |
+| `<winPublic>` | `users/Public` |
+| `<winProgramData>` | `ProgramData` |
+| `<winDir>` | `windows` |
+| `<osUserName>` | `steamuser` |
+| `C:/…` | `drive_c/…` (a path with a drive letter is Windows-only) |
 | `<root>` | Base Steam directory (parent of `userdata` and `steamapps`) |
-| `<xdgDataHome>` | `$XDG_DATA_HOME` or `~/.local/share` (Linux native saves) |
-| `<xdgConfigHome>` | `$XDG_CONFIG_HOME` or `~/.config` (Linux native configs) |
-| `<xdgStateHome>` | `$XDG_STATE_HOME` or `~/.local/state` |
+| `<xdgData>` | `$XDG_DATA_HOME` or `~/.local/share` (Linux native saves) |
+| `<xdgConfig>` | `$XDG_CONFIG_HOME` or `~/.config` (Linux native configs) |
+
+`<xdgDataHome>`, `<xdgConfigHome>` and `<xdgStateHome>` are accepted as older aliases.
+
+GBM paths follow GBM's own rules: `%APPDATA%`, `%LOCALAPPDATA%`, `%USERDOCUMENTS%`, `%COMMONDOCUMENTS%`, `%USERPROFILE%`, `%PROGRAMDATA%` (`drive_c/ProgramData`) and `C:` resolve inside the Proton prefix, and a path without a variable or drive (`save`, `..\save`, or empty) is relative to the folder of the game's executable, as GBM resolves it from the running process. A path that cannot be made absolute (a relative path or `<base>` without a known executable, a variable without a prefix) raises `ValueError` and the game is reported as failed: a relative result would point into the current working directory.
+
+Ludusavi's `<base>` is the game's install folder: the ancestor of the executable named like the game's key in `installed_games` (its folder in the sync folder, also stored as `install_dir` in the Steam mapping), or the executable's own folder when no ancestor has that name (`PathConverter._resolve_base_path`). Two kinds of key add a suffix to the folder name: `<folder> (<sync folder>)` for a folder name also found in an earlier sync folder (`identifier.merge_matches`), and `<folder> (<title>)` for a second game added by hand from one folder (§2.6). When no ancestor has the exact name, the ancestor the key adds a ` (...)` suffix to is the install folder (`_install_folder`), so `Doom (2016)` is still found by its own name. `<game>`, which Ludusavi defines as the game's `installDir` (`<base>` is `<root>/<game>`), is that folder's name, else the key.
 
 #### Case-Insensitive Traversal on ext4
 Windows file systems (NTFS) are case-preserving and case-insensitive, whereas Linux native file systems (*ext4*) are case-sensitive. A game expecting `Documents/My Games/Save.dat` will fail to locate existing saves if a directory was generated as `documents/my games/save.dat`.
 
 The `PathConverter.search_paths` method executes case-insensitive path traversal using directory entry normalization, locating the correct path regardless of letter casing discrepancies across the virtual prefix.
 
-### 4.3 Pre-flight Storage Verification, Atomic Writing, and Snapshot Rollback
+### 4.3 Save Sets, Atomic Archive Writes, Versions and Snapshots
 
-To prevent archive corruption, filesystem exhaustion, or catastrophic data loss during compression:
+A save is described by a `SaveSpec` (`nosteam2steam.backup.saveset`), built from the GBM/Ludusavi metadata and the local path resolved by `PathConverter`:
+
+| Kind | GBM metadata | Archive layout |
+|---|---|---|
+| `folder` | `FolderSave=true` | Contents of the save folder at the archive root, subfolders preserved. `ExcludeList` patterns are skipped. |
+| `pattern` | `FolderSave=false` + `FileType` | Files matching `FileType` (case-insensitive, recursive) relative to the folder; `ExcludeList` applies. |
+| `file` | `FolderSave=false`, no `FileType` | The single file at the archive root. |
+| `registry` | `<winRegistry>` path | `_registry_backup.reg` (exported section of the prefix's `user.reg`/`system.reg`). |
+
+Every archive also contains `_gbm_backup_metadata.xml`. Archives written by 2.1+ carry `<NoSteam2SteamLayout>2</NoSteam2SteamLayout>` in `BackupData`, which tells the restore step that the archive is a complete mirror of the save set.
 
 ```
-[Pre-flight Verification]
-Calculate Source Bytes ───> Free Space Check (Required + 50 MB Margin) ───> Proceed / Raise OSError
+[Write]   local save set ──> .<name>.7z.tmp_<uuid> ──> decompress + CRC check + content hash
+          ──> copy <name>.7z → .bak ──> os.replace(tmp, <name>.7z) ──> fsync(dir)
 
-[Staging Phase]
-Source Save Data ───> Compress & Embed XML ───> Test Archive Blocks (testzip) ───> .[Archive].tmp.7z
-
-[Rotation Phase]
-Existing [Archive].7z ───> Atomic Rotate (os.replace) ───> [Archive].7z.bak
-
-[Commit Phase]
-.[Archive].tmp.7z ───> Atomic Replace (os.replace) ───> [Archive].7z
-
-[Rollback Phase (On Demand)]
-[Archive].7z.bak ───> Atomic Restore (rollback_backup) ───> [Archive].7z
+[Restore] <name>.7z ──> staging dir (CRC-checked) ──> snapshot of files to overwrite/delete ──> atomic copy of differing files
+          ──> remove local files absent from a layout-2 archive ──> merge registry section
 ```
 
-1. **Pre-flight Quota Guards:** Before executing 7-Zip compression routines in `nosteam2steam.backup.archive`, source directories and files are evaluated using `calculate_source_size`. The storage capacity of the destination mount point is verified via `shutil.disk_usage`. If free capacity fails to satisfy `required_bytes + 50 MB`, an `OSError` is raised immediately, avoiding partial archive creation.
-2. **Staging & Integrity Verification:** The `.7z` container is generated in a staging file `.[name].tmp.7z`. Prior to committing, `verify_archive_integrity` extracts archive blocks in memory (`py7zr.testzip()`). Corrupted archives fail fast without touching production data.
-3. **Snapshot Rotation:** The prior archive is rotated to `[name].7z.bak` via POSIX `os.replace`.
-4. **Atomic Commit:** The staged temporary archive replaces the target path atomically on the filesystem.
-5. **Snapshot Recovery Protocol (Rollback):** Should a sync operation overwrite valid save data or if archive regression occurs, `nosteam2steam.backup.restore.rollback_backup` restores `[name].7z` from `[name].7z.bak`. This recovery operation is exposed interactively in the Save Manager via `handle_rollback_dialog`.
+1. **Disk-space guard:** `build_archive` sums the save files and checks `required + 50 MB` free space on the destination before compressing.
+2. **Staged writes:** archives are never modified in place (no append mode). A new archive is written to a temporary file, decompressed again to verify every CRC and to compute its content hash, and only then replaces the target with `os.replace`. Any failure leaves the previous archive untouched.
+3. **Versions:** the previous archive is *copied* to `<name>.7z.bak`, so the primary archive exists at every moment. Only one version is kept (`BACKUP_VERSIONS_TO_KEEP`): the backups folder is usually shared through Syncthing, where each extra version means more transfers and more chances of conflict; local saves are also covered by pre-restore snapshots. Staged files are created in the application's `tmp` directory when it is on the same filesystem (`staging_file_for` / `install_file`), so no half-written file ever appears in the synced folder. `rollback_backup` restores any version and keeps the replaced archive as the newest `.bak`, so a rollback can be undone.
+4. **Safe restore:** `restore_archive` decompresses into a staging directory under the data directory first. A damaged archive aborts before the local save is touched. Only files whose content differs are written; identical files are left untouched. Before overwriting, a **snapshot** is stored in `~/.local/share/noSteam2Steam/snapshots/<game>/` (last 5 per game, within 2 GiB; the newest is always kept); if the snapshot cannot be written the restore is aborted. For folder saves the snapshot is partial: it holds only the files the restore overwrites or deletes and lists the files it creates, so rolling back undoes exactly that restore (single-file and registry saves are snapshotted whole).
+5. **Old archives:** archives updated in append mode by ≤ 2.0.1 may contain the same member several times; readers keep the newest copy. Their local files are never deleted on restore (no layout-2 marker).
+6. **Rollback menu:** *Save Manager → Rollback* lists archive versions and local-save snapshots.
 
-### 4.4 Audit Trail, Conflict Resolution, and Synchronization History
+### 4.4 Three-Way Synchronization and Conflicts
 
-Save synchronization state is tracked persistently in the `sync_audit_records` table of `user_state.sqlite3` (with optional debug export to `sync_record.json`). To enable auditability and informed user conflict resolution:
+`nosteam2steam.backup.sync.plan_sync` is a pure function of three facts:
+
+* the **content hash** of the local save set (BLAKE2b over the sorted relative paths, sizes and per-file BLAKE2b digests; registry exports are normalized to ignore timestamps),
+* the content hash of the save set stored in the archive (same algorithm, so both sides are comparable; members are hashed while they are decompressed, never extracted to disk),
+* the sync record written after the last successful synchronization.
+
+| Situation | Action |
+|---|---|
+| Local missing, backup present | Restore (`backup`) |
+| Backup empty/missing, local present | Upload (`local`) |
+| Hashes equal | Nothing |
+| Only the local side changed since the record | Upload |
+| Only the backup changed since the record | Restore |
+| Both changed, or no record | **Conflict** |
+
+Conflicts are never resolved silently. In the GUI a radiolist offers *backup*, *local* or *skip* (default); dismissing the dialog skips. Headless runs (`--sync`, `--sync-saves`, `--quiet`) skip conflicts and list them in the summary and the log.
+
+Records (`sync_audit_records`, one per game and archive):
 
 ```json
 {
-  "GameName": {
-    "last_sync": "2026-10-30T00:15:00.000000",
-    "updated_from": "local",
-    "hash_backup": "a8f3...b291",
-    "hash_local": "a8f3...b291",
-    "has_rollback": true,
-    "history": [
-      {
-        "timestamp": "2026-10-30T00:15:00.000000",
-        "action": "local",
-        "hash_backup": "a8f3...b291",
-        "hash_local": "a8f3...b291"
-      }
-    ]
-  }
+  "hash_format": 2,
+  "last_sync": "2026-12-13T21:00:00",
+  "updated_from": "local",
+  "content_hash_local": "…",
+  "content_hash_backup": "…",
+  "archive_stamp": [12345.0, 1765650000000000000.0],
+  "has_rollback": true,
+  "history": [{"timestamp": "…", "action": "local", "hash_backup": "…", "hash_local": "…"}]
 }
 ```
 
-1. **Sliding Audit Window:** Each game record maintains a rolling 10-event transaction history recording timestamps, transfer directions (`"local"` for local save $\rightarrow$ backup, or `"backup"` for backup $\rightarrow$ local), and computed SHA-256 hashes.
-2. **Direction-Aware Conflict Disambiguation:** When local and remote save states diverge, `nosteam2steam.backup.conflict.show_sync_conflict_dialog` presents timestamps, hash divergence, and explicitly indicates the direction of the previous transfer (*Local save $\rightarrow$ Backup repository* or *Backup repository $\rightarrow$ Local save*).
-3. **Dual Dialog Backend Integration:** Conflict prompts dynamically route through Zenity or KDialog (`--warningyesnocancel`), preserving three-state resolution (*Use Backup*, *Use Local*, or *Cancel*) across GNOME, KDE Plasma, and SteamOS Game Mode.
+`archive_stamp` (size, mtime) lets the next run reuse `content_hash_backup` without decompressing an unchanged archive. Records from ≤ 2.0.1 (`hash_backup`/`hash_local`, a different algorithm over the archive *file*) are still understood through `nosteam2steam.utils.compute_hash`; when neither side changed since such a record, the backup is rewritten from the local save to replace the old append-mode archive.
 
 ### 4.5 Inventory Metadata, Registry Preservation, and Incremental Caching
 
@@ -361,6 +492,7 @@ The cataloging engine (`nosteam2steam.backup.inventory`) indexes existing save a
         "Hollow Knight [uuid-1234].7z": {
           "original_path": "<winRegistry>/HKEY_CURRENT_USER/Software/Team Cherry",
           "folder_save": "true",
+          "config_id": "8a3c…",
           "modification_date": "2026-10-30T00:10:00.000000",
           "size_bytes": 1048576,
           "has_registry": true
@@ -371,9 +503,11 @@ The cataloging engine (`nosteam2steam.backup.inventory`) indexes existing save a
 }
 ```
 
+The inventory is keyed by the game name stored in each archive (`GameData/Name`), which is not always the name the game is registered under: GBM archives carry GBM's name (*Baldur's Gate III* for a game Lutris names *Baldur's Gate 3*), and a game can be renamed after its first backup. `find_inventory_name` looks for the registered name first, then for an archive whose configuration ID (`config_id`, GBM's `ID` or the UUIDv5 NoSteam2Steam generates) is the game's GBM ID or one recorded for it in `game_id_history` (`gbm_config`, written whenever a backup is created). Names are not compared loosely, since two games with similar names would share a backup. Up to 2.0.1 such a game was treated as having no backup on every run: its archive was rebuilt from the local save each time, so progress from another device was overwritten and never restored.
+
 1. **Size and Registry Metrics:** Each archive entry records `size_bytes` and a boolean `has_registry` flag, displayed in backup selection dialogs (`[REGISTRY]` marker and formatted metric strings).
 2. **Windows Registry Preservation:** When save paths target `<winRegistry>`, `nosteam2steam.backup.registry` parses Proton `user.reg` and `system.reg` hives, serializes relevant subkeys into an isolated `_registry_backup.reg` text stream, and embeds it inside the `.7z` container. On restoration, keys are merged cleanly into the destination prefix.
-3. **Incremental Cache Optimization:** Scanning dozens of multi-megabyte archives would introduce significant CPU overhead if XML manifests were decompressed on every run. `generate_games_inventory` inspects archive filesystem modification times (`st_mtime`). If the timestamp matches the cached `modification_date`, metadata is ingested from disk cache in $O(1)$ time, skipping 7-Zip decompressor instantiation.
+3. **Incremental Cache Optimization:** Scanning dozens of multi-megabyte archives would introduce significant CPU overhead if XML manifests were decompressed on every run. `generate_games_inventory` inspects archive filesystem modification times (`st_mtime`). If the timestamp matches the cached `modification_date`, metadata is ingested from disk cache in $O(1)$ time, skipping 7-Zip decompressor instantiation. Whether the cached inventory can be used at all is decided by `backups_fingerprint()`: a stat-only digest of every archive's path, size and `st_mtime_ns`, stored in the `app_meta` table together with the inventory. Comparing fingerprints instead of timestamps also catches archives that arrive through Syncthing, which keeps their original (possibly older) modification time.
 
 ### 4.6 Historical Identifier Tracking and Dual-Mode Lost Save Recovery
 
@@ -413,6 +547,27 @@ CREATE INDEX IF NOT EXISTS idx_game_id_history_folder ON game_id_history (folder
 
 5. **Interface and CLI Exposure:**
    Exposed in the Save Manager GUI as a dedicated recovery strategy sub-dialog, and headless via `--restore-lost-saves [auto|historical|exhaustive]`.
+
+### 4.7 Comparison with the First Save Pipeline (≤ 1.1.2)
+
+The save manager of 1.1.2 (`backup_manager.py`, `backup_restore.py`, `create_backup.py`, `restore_lost_saves.py`) already had the design the current one keeps:
+
+- **Archives:** a game of the official GBM list is backed up as `<GBM name>/<GBM name>.7z` with GBM's `ID`; any other game gets one archive per Ludusavi save path, `<name> [<id>]/<name> [<id>].7z`, where `<id>` is the UUIDv5 of `"<name>_<path>"` (`generate_config_id`). The formula is unchanged, so archives made by any version, on any device, are found again (checked against an existing archive of a real library).
+- **Inventory** built from the manifests inside the archives, and **one archive per save path**: when several cover the same path, the one already in the sync record is used, otherwise the user chooses, the newest preselected (§4.5).
+- **Sync record** per game and archive with the state after the last synchronization; a missing local save is restored; a conflict shows dates, which side changed and whether there is a record.
+- **Lost saves:** a game without backups whose save is found in another Proton prefix gets a backup made from there, *without* a sync record, so the next synchronization restores it into the current prefix (§4.6). Checked end to end on a real library: a save left in an unknown prefix is restored into the game's prefix by the run that follows.
+- **Paths:** configuration-only Ludusavi paths and, for Windows games, paths of other systems are skipped; `<storeUserId>` folders are expanded; a folder named after the store App ID maps to the shortcut's prefix ID.
+
+What changed on purpose: both sides are compared by the hash of their *contents* (the first versions hashed the archive file and the local folder separately, so the two could not be compared with each other, and asked the user whenever either had changed since the record), so a change on one side only is applied without asking, and only changes on both sides, or no record, are a conflict; archives are rebuilt and verified instead of appended to (append mode could restore stale files, §4.3); restores take snapshots; registry saves; the inventory is invalidated by a fingerprint of the folder rather than after seven days; lost saves are first looked for in the prefixes of the game's earlier App IDs.
+
+Defects of the first versions, fixed in both:
+
+| Defect | ≤ 1.1.2 | Now |
+| :--- | :--- | :--- |
+| Game registered under another name than its GBM archive (*Battle Brothers (2017)* / *Battle Brothers*) | looked unbacked on every run: the archive was rewritten from the local save each time, losing other devices' progress | found by configuration ID (§4.5) |
+| GBM configuration by name | exact, then without punctuation | the second step had been lost with the SQLite catalog; *restored* |
+| Untagged save paths of another OS | used for Windows games (the Linux form of `<home>` is the real home) | skipped |
+| Store App ID in a GBM path | replaced anywhere, also inside other names | only a whole folder |
 
 ---
 
@@ -458,20 +613,22 @@ Automates installation, state inspection, and maintenance of standard Freedeskto
 
 All automated tests in `tests/` operate under isolated headless conditions:
 - **Display Server Decoupling:** `DISPLAY` and `WAYLAND_DISPLAY` environment variables are unset during test initialization (`tests/__init__.py`), preventing processes from attempting graphical display connections.
-- **Subprocess Interception:** Invocations of `zenity` via `subprocess.run` or `subprocess.Popen` are intercepted by test hooks in `tests/conftest.py` and `tests/__init__.py`, returning synthetic responses in memory (`MagicMock`) without launching external operating system processes.
-- **Temporary Filesystem Sandboxing:** All file generation and archive manipulation tests execute within transient `tempfile.TemporaryDirectory` instances, ensuring that no host system or Steam client configuration files are altered during testing.
+- **Home Isolation:** `tests/__init__.py` points `HOME` and the XDG directories to a throw-away directory and removes `STEAM_*` overrides *before* the package is imported, so tests can never read or write the real `~/.local/share/noSteam2Steam` or Steam installation.
+- **Headless Dialogs:** `NOSTEAM2STEAM_DIALOG=none` selects the headless UI backend; tests that exercise Zenity/KDialog select the backend explicitly with `ui.set_backend()` and mock `subprocess.run`. A fixture in `tests/conftest.py` additionally intercepts any `zenity`/`kdialog` process.
+- **No Network:** an autouse fixture makes outgoing TCP/UDP connections fail immediately; HTTP calls must be mocked (`requests.Session.get`).
+- **Temporary Filesystem Sandboxing:** All file generation and archive manipulation tests execute within transient `tempfile.TemporaryDirectory` instances.
 
 ### 6.2 Static Analysis and Typing Verification
 
 Code quality and interface soundness are validated through static analysis tooling:
 - **Static Type Checking:** Enforces explicit type annotations conforming to PEP 484 and PEP 526 across all module interfaces. Code must achieve 0 errors and 0 warnings under both `mypy` and `pyright`:
   ```bash
-  mypy nosteam2steam tests
-  pyright nosteam2steam tests
+  mypy src tests
+  pyright src tests
   ```
 - **Linting and Style Rules:** Formatting rules are enforced via `ruff` with a target line length of 120 characters:
   ```bash
-  ruff check nosteam2steam tests
+  ruff check src tests
   ```
 
 ---
@@ -485,17 +642,21 @@ The codebase follows a modular design isolating functional domains into dedicate
 ```
 nosteam2steam/
 ├── backup/              # Game Backup Monitor archive generation, restoration, path translation
-│   ├── archive.py       # .7z compression, integrity verification, pattern matching, atomic update
+│   ├── archive.py       # Staged .7z writes, versions (.bak/.bak.N), CRC-checked reads, safe restore
 │   ├── configs.py       # GBM configuration parsing, normalization, and ID assignment
-│   ├── conflict.py      # Timestamp, hash evaluation, and direction-aware SaveConflictContext
+│   ├── conflict.py      # Conflict and duplicate-backup dialogs (escaped Pango markup)
 │   ├── creator.py       # Automated backup generation and save path validation
 │   ├── inventory.py     # Backup cataloging, size metric calculation, and mtime incremental caching
 │   ├── lost_saves.py    # Unindexed save game discovery and alternative AppID reconciliation
 │   ├── manager.py       # High-level backup synchronization and rollback workflow controller
 │   ├── metadata.py      # Game Backup Monitor (GBM) XML metadata serialization and deserialization
+│   ├── gbm_compat.py    # Keeps archive manifests importable by GBM (official configs, GBM paths)
 │   ├── path_converter.py# Windows path variable translation to Proton prefix filesystem paths
 │   ├── registry.py      # Proton prefix Windows registry (<winRegistry>) export and merge
-│   └── restore.py       # Archive extraction, save restoration, rollback, and sync engine
+│   ├── restore.py       # Backup selection per save path and rollback to previous versions
+│   ├── saveset.py       # SaveSpec (folder/pattern/file/registry), filters and content hashes
+│   ├── snapshots.py     # Pre-restore snapshots of the files a restore replaces (last 5 per game)
+│   └── sync.py          # Pure three-way sync planner (plan_sync) and per-save executor
 ├── identification/      # Discovery and heuristic classification of game binaries
 │   ├── candidates.py    # Manifest parsing, XML/YAML definitions, and candidate scoring
 │   ├── data_manager.py  # Local games catalog manager and Lutris metadata enhancement
@@ -513,28 +674,28 @@ nosteam2steam/
 │   └── scanner.py       # Inode traversal with asset directory pruning and directory caching
 ├── user_state/          # Transactional SQLite user state database subpackage
 │   ├── db.py            # UserStateDatabase connection management and domain CRUD operations
-│   ├── factory.py       # Singleton database access and legacy path resolution
-│   ├── migrations.py    # Fine-grained, independent legacy JSON auto-migration handlers
+│   ├── factory.py       # Singleton database access (user_db)
+│   ├── migrations.py    # One-shot legacy JSON import (guarded by PRAGMA user_version)
 │   ├── rows.py          # Relational row transformations and dictionary mapping
 │   ├── schema.py        # SQLite DDL tables, indexes, and legacy schema upgrades
 │   └── __init__.py      # Package public API and backward-compatible persistence exports
 ├── steam/               # Steam client ecosystem integration
-│   ├── compat.py        # Proton and Proton-GE version detection and tool configuration
-│   ├── environment.py   # Steam root, libraries discovery, active user ID, and lifecycle guards
+│   ├── compat.py        # Proton/GE detection and Steam internal tool names (proton_9, ...)
+│   ├── environment.py   # Steam root, libraries, active user, process detection (no UI)
 │   ├── grid.py          # SteamGridDB asset downloading, sizing verification, and caching
 │   ├── icon_extractor.py# Windows PE icon extraction, scoring, and ICO file packaging
 │   ├── ids.py           # CRC32 and FNV AppID / shortcut ID mathematical generation
-│   ├── shortcuts.py     # Binary VDF parsing, serialization, and alphabetical reindexing
-│   └── vdf_binary.py    # Low-level Valve Binary VDF deserializer and serializer
-├── locales/             # Compiled JSON translation catalogs for 20 language variants
+│   ├── shortcuts.py     # Shortcut registration, artwork preload, Steam-close prompt
+│   └── vdf_binary.py    # Binary VDF I/O; prunes only stale shortcuts created by this tool (§3.5)
+├── locales/             # JSON translation catalogs (18 languages; Valencian/Urdu aliases)
 ├── atomic.py            # Zero-dependency atomic file writing and .bak creation context manager
 ├── desktop.py           # XDG desktop entry specification generator and system installer
 ├── i18n.py              # Internationalization engine, environment locale detection, and fallback
-├── config.py            # Application paths, XDG directories, logging, and heuristic constants
+├── config.py            # App paths and constants (no import side effects, no Steam detection); logging/migration set-up
 ├── dialogs.py           # Wizard dialogs and user maintenance options
 ├── services.py          # Systemd user service management for background Syncthing integration
-├── ui.py                # Normalized abstraction layer for Zenity and KDialog dialogs
-├── utils.py             # Cryptographic BLAKE2b hashing and UI progress execution wrappers
+├── ui.py                # Zenity / KDialog / headless dialogs, markup escaping, progress
+├── utils.py             # Legacy (<= 2.0.1) save hashing, kept to read old sync records
 └── app.py               # Main menu command dispatcher and headless CLI entry point
 ```
 
@@ -548,7 +709,7 @@ When extending or modifying the codebase, the following architectural invariants
 2. **Filesystem Portability and Dynamic Root Detection:**
    Never assume fixed developer usernames or paths (such as `/home/<user>`). Paths must be dynamically resolved using:
    - `Path.home()` for user directory root.
-   - `nosteam2steam.config.ROOT_PATH` for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders).
+   - `nosteam2steam.steam.environment.STEAM_ROOT` (and `STEAM_COMPATDATA_DIR`) for base Steam installations (accommodating native Steam, Flatpak paths, and custom library folders). `config` never imports the `steam` package.
    - `nosteam2steam.config.get_nosteam2steam_dir()` for application data adhering to the XDG Base Directory specification (`~/.local/share/noSteam2Steam`).
 
 3. **Deterministic Error Handling and Structured Logging:**
@@ -564,10 +725,10 @@ When extending or modifying the codebase, the following architectural invariants
 To prevent technical debt accumulation and preserve high maintainability:
 
 1. **Parameter Arity and Typed Context Objects:**
-   Functions in domain logic must maintain arity bounded by $\le 5$ arguments. Multi-attribute state transfers (such as conflict resolution metadata) are encapsulated in immutable data structures (e.g., `SaveConflictContext` in `nosteam2steam.backup.conflict`).
+   Functions in domain logic must maintain arity bounded by $\le 5$ arguments. Multi-attribute state transfers (such as conflict resolution metadata) are encapsulated in immutable data structures (e.g., `ConflictInfo` and `SaveSpec`).
 
 2. **Provider Strategy for Extensible Detection:**
-   Environment and folder discovery routines must avoid monolithic procedural branching. In `nosteam2steam.identification.folders`, detection is structured into modular providers (`_detect_heroic_folders`, `_detect_lutris_folders`, `_detect_bottles_folders`, `_detect_steam_library_folders`, `_detect_removable_media_folders`, `_detect_gog_windows_folders`), each with cyclomatic complexity bounded strictly below 10.
+   Environment and folder discovery routines must avoid monolithic procedural branching. In `nosteam2steam.identification.folders`, detection is structured into modular providers (`_detect_heroic_folders`, `_detect_lutris_folders`, `_detect_steam_library_folders`, `_detect_removable_media_folders`), each with cyclomatic complexity bounded strictly below 10.
 
 3. **Command Table Dispatching:**
    Interactive user interfaces and menus (such as `nosteam2steam.app.main`) route execution through declarative command tables (`_get_menu_dispatcher`), completely eliminating deeply nested `if/elif` chains and isolating error recovery.
@@ -579,12 +740,12 @@ To prevent technical debt accumulation and preserve high maintainability:
 
 To guarantee zero data loss when upgrading from legacy versions (v1.2/v1.3 with loose JSON files and legacy directory paths) to the unified SQLite architecture:
 
-1. **Filesystem Migration and Dual-Directory Synchronization (`nosteam2steam.config`):**
-   - If only the legacy directory `~/noSteam2Steam_Data` exists, it is recursively migrated to the XDG-compliant path `~/.local/share/noSteam2Steam`.
-   - If both directories coexist, `_sync_legacy_dir_files` safely mirrors any missing configuration or database files (`sync_folders.txt`, `language.txt`, `.json` archives) to the XDG directory without overwriting existing entries.
+1. **One-Shot Directory Migration (`nosteam2steam.config.migrate_legacy_data_dir`):**
+   - Importing `nosteam2steam.config` has no side effects: it only computes paths. The data directory is always `$XDG_DATA_HOME/noSteam2Steam`.
+   - At start-up `app.main` calls `migrate_legacy_data_dir()`, which copies entries missing from the XDG directory out of `~/noSteam2Steam_Data` (never overwriting) and writes a `.legacy_migrated` marker so it runs only once. It then creates the data directories and configures logging.
 
-2. **Fine-Grained Independent Auto-Migration (`nosteam2steam.user_state`):**
-   - The migration engine executes independent table-level checks (`installed_games`, `unmatched_candidates`, `backup_inventory`, `sync_audit_records`). Pre-existing records in one table do not inhibit the migration of legacy data into empty tables.
+2. **One-Shot JSON Import (`nosteam2steam.user_state`):**
+   - Legacy JSON files are imported once per database, guarded by `PRAGMA user_version`. Data the user clears later is not resurrected from old JSON files. `--migrate` forces a new import.
    - Migrations employ non-destructive SQL semantics (`INSERT OR IGNORE`), preventing inadvertent overwrites of user selections, metadata overrides, or existing Steam shortcuts (`is_steam_linked = 1`).
    - Legacy Steam shortcut mappings (`steam_id_mapping.json`) are seamlessly merged via `_upsert_single_steam_shortcut`.
    - Legacy file fallbacks (`_resolve_legacy_file`) ensure data recovery even if files reside strictly in the legacy home directory.
@@ -879,8 +1040,8 @@ flowchart LR
     Concat --> CRC["Compute 32-bit CRC32(K)"]
     CRC --> Mask["Set High Bit: Top = CRC | 0x80000000"]
     
-    Mask --> ID64["64-bit AppID (Modern Grid & SteamGridDB)<br/>(Top << 32) | 0x02000000"]
-    Mask --> IDShort["Short AppID (Proton compatdata & legacy)<br/>Top (Decimal String)"]
+    Mask --> ID64["64-bit AppID (old Big Picture banner)<br/>(Top << 32) | 0x02000000"]
+    Mask --> IDShort["Short AppID (Proton compatdata, artwork, icons)<br/>Top (Decimal String)"]
     Mask --> IDSigned["Signed 32-bit Shortcut ID (shortcuts.vdf appid)<br/>Top - 0x100000000"]
 ```
 
@@ -891,16 +1052,13 @@ flowchart LR
    $$\text{CRC} = \text{binascii.crc32}(K)$$
    $$\text{Top} = \text{CRC} \mid \mathtt{0x80000000}$$
 
-2. **64-bit Grid AppID (`generate_app_id`):**
+2. **64-bit AppID (`generate_app_id`):**
    $$\text{AppID}_{64} = (\text{Top} \ll 32) \mid \mathtt{0x02000000}$$
-   Used by Steam Big Picture mode, SteamOS Game Mode, and SteamGridDB for assets:
-   - Poster / Vertical Capsule: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}p.jpg`
-   - Hero Banner: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}_hero.jpg`
-   - Logo: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}_logo.png`
+   NoSteam2Steam names only the copy of the horizontal banner for the old Big Picture mode after it: `~/.local/share/Steam/userdata/{user}/config/grid/{AppID_64}.jpg`. The poster, hero and logo are named after the short AppID (§3.1).
 
 3. **Short AppID (`generate_short_app_id`):**
    $$\text{AppID}_{\text{short}} = \text{Top}$$
-   Used by Valve to name compatibility prefixes:
+   Used by Valve to name compatibility prefixes and the shortcut's artwork (`grid/{AppID_short}p.jpg`, `_hero.jpg`, `_logo.png`, `.jpg`):
    $$\sim\texttt{/.local/share/Steam/steamapps/compatdata/}\{\text{AppID}_{\text{short}}\}\texttt{/}$$
    And legacy application icons:
    $$\sim\texttt{/.local/share/Steam/userdata/}\{U\}\texttt{/config/icons/}\{\text{AppID}_{\text{short}}\}\texttt{.ico}$$

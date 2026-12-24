@@ -1,14 +1,18 @@
-"""General-purpose utilities, cryptographic hashing, and execution wrappers."""
+"""Legacy save hashing.
+
+``compute_hash`` is the algorithm used by NoSteam2Steam <= 2.0.1 for sync records
+(archive *file* hash and sampled local directory hash). It is kept unchanged only so
+that those records can still be compared; new records use content hashes from
+:mod:`nosteam2steam.backup.saveset`.
+"""
 
 from concurrent.futures import ThreadPoolExecutor
-from functools import wraps
 import hashlib
 import logging
 import os
 from pathlib import Path
 
 from nosteam2steam.atomic import atomic_write
-from nosteam2steam import ui
 
 logger = logging.getLogger(__name__)
 
@@ -100,23 +104,7 @@ def _hash_dir(dir_path, max_workers=None, size_threshold=150 * 1024 * 1024):
     return hasher.hexdigest()
 
 
-def with_progress(title, message):
-    """Decorator to display pulsating progress window during function execution with multi-backend support."""
-
-    def decorator(func):
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            text_val = str(message(*args, **kwargs)) if callable(message) else str(message)
-            with ui.progress_dialog(title=str(title), text=text_val, pulsate=True):
-                return func(*args, **kwargs)
-
-        return wrapper
-
-    return decorator
-
-
 __all__ = [
     "atomic_write",
     "compute_hash",
-    "with_progress",
 ]

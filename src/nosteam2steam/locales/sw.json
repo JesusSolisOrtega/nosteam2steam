@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "Ingiza au thibitisha jina la mchezo huu:\n(Linalotekelezeka: {exe})",
   "Select Matching Game": "Chagua Mchezo Unaolingana",
   "Multiple matching titles were found. Select the correct entry:": "Majina kadhaa yanayolingana yamepatikana. Chagua sahihi:",
+  "Search with another title...": "Tafuta kwa jina lingine...",
+  "Register as '{game}' without catalog data": "Sajili kama '{game}' bila data ya katalogi",
+  "No matching titles were found for '{game}'.": "Hakuna majina yanayolingana yaliyopatikana kwa '{game}'.",
   "Game Registered": "Mchezo Umesajiliwa",
   "{game} has been successfully registered in NoSteam2Steam.": "'{game}' imesajiliwa kwa mafanikio katika NoSteam2Steam.",
   "Add to Steam": "Ongeza kwenye Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "Usimamizi wa Hifadhi",
   "Select a storage maintenance task:": "Chagua kazi ya utunzaji wa hifadhi:",
   "Settings and System Tools": "Mipangilio na Zana za Mfumo",
-  "Select a configuration or maintenance option:": "Chagua chaguo la usanidi au utunzaji:"
+  "Select a configuration or maintenance option:": "Chagua chaguo la usanidi au utunzaji:",
+  "Backup": "Nakala rudufu",
+  "Conflicts left for later: {names}": "Migongano iliyoahirishwa: {names}",
+  "Errors (see log): {names}": "Hitilafu (angalia kumbukumbu): {names}",
+  "Local save": "Hifadhi ya ndani",
+  "New backups created: {count}": "Nakala rudufu mpya zilizoundwa: {count}",
+  "Rollback failed. See the log for details.": "Imeshindwa kurejesha. Angalia kumbukumbu kwa maelezo.",
+  "Skip this game for now (decide later)": "Ruka mchezo huu kwa sasa (amua baadaye)",
+  "Synchronized/verified saves: {count}": "Hifadhi zilizolinganishwa/kuthibitishwa: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Nakala za mgongano za Syncthing (zimepuuzwa; hifadhi toleo sahihi na ufute zilizobaki): {names}",
+  "Executables found in '{folder}':": "Faili za programu zilizopatikana katika '{folder}':"
 }

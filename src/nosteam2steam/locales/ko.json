@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "이 게임의 제목을 입력하거나 확인하세요:\n(실행 파일: {exe})",
   "Select Matching Game": "일치하는 게임 선택",
   "Multiple matching titles were found. Select the correct entry:": "일치하는 게임이 여러 개 발견되었습니다. 올바른 항목을 선택하세요:",
+  "Search with another title...": "다른 제목으로 검색...",
+  "Register as '{game}' without catalog data": "카탈로그 데이터 없이 '{game}'(으)로 등록",
+  "No matching titles were found for '{game}'.": "'{game}'와(과) 일치하는 제목을 찾을 수 없습니다.",
   "Game Registered": "게임 등록 완료",
   "{game} has been successfully registered in NoSteam2Steam.": "'{game}'이(가) NoSteam2Steam에 성공적으로 등록되었습니다.",
   "Add to Steam": "Steam에 추가",
@@ -232,5 +235,15 @@
   "Storage Management": "저장 공간 관리",
   "Select a storage maintenance task:": "저장 공간 유지 관리 작업을 선택하세요:",
   "Settings and System Tools": "설정 및 시스템 도구",
-  "Select a configuration or maintenance option:": "구성 또는 유지 관리 옵션을 선택하세요:"
+  "Select a configuration or maintenance option:": "구성 또는 유지 관리 옵션을 선택하세요:",
+  "Backup": "백업",
+  "Conflicts left for later: {names}": "나중에 결정할 충돌: {names}",
+  "Errors (see log): {names}": "오류 (로그 참조): {names}",
+  "Local save": "로컬 세이브",
+  "New backups created: {count}": "새로 만든 백업: {count}",
+  "Rollback failed. See the log for details.": "롤백에 실패했습니다. 자세한 내용은 로그를 확인하세요.",
+  "Skip this game for now (decide later)": "지금은 이 게임 건너뛰기 (나중에 결정)",
+  "Synchronized/verified saves: {count}": "동기화/확인된 세이브: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing 충돌 사본(무시됨; 올바른 버전을 유지하고 나머지는 삭제하세요): {names}",
+  "Executables found in '{folder}':": "'{folder}'에서 찾은 실행 파일:"
 }

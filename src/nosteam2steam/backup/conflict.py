@@ -1,30 +1,14 @@
 """Interactive conflict resolution and backup disambiguation dialogs."""
 
-from dataclasses import dataclass
 from datetime import datetime
 import logging
-import subprocess
 from typing import Optional, Tuple
 
 from nosteam2steam import ui
+from nosteam2steam.backup.sync import ConflictInfo
 from nosteam2steam.i18n import _
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class SaveConflictContext:
-    """Encapsulates save conflict comparison state between local and backup copies."""
-
-    game_name: str
-    backup_date: datetime
-    steamdeck_date: datetime
-    hash_backup: Optional[str] = None
-    hash_local: Optional[str] = None
-    hash_backup_record: Optional[str] = None
-    hash_local_record: Optional[str] = None
-    last_action: Optional[str] = None
-    last_sync_date: Optional[str] = None
 
 
 def show_backup_selection_dialog(backups_info):
@@ -62,7 +46,7 @@ def show_backup_selection_dialog(backups_info):
                 f"{_('Path')}: {backup['original_path']}"
             )
 
-            items.append((str(i), backup_text.replace('"', "'"), is_recent))
+            items.append((str(i), backup_text, is_recent))
             if is_recent:
                 default_option = i
 
@@ -85,102 +69,73 @@ def show_backup_selection_dialog(backups_info):
         return -1
 
 
-def _build_conflict_date_texts(backup_date: datetime, steamdeck_date: datetime) -> Tuple[str, str]:
-    b_date_str = backup_date.strftime("%Y-%m-%d %H:%M:%S")
-    s_date_str = steamdeck_date.strftime("%Y-%m-%d %H:%M:%S")
-    if backup_date > steamdeck_date:
-        return _("Backup (newer: {date})", date=b_date_str), _("Local save (older: {date})", date=s_date_str)
-    if steamdeck_date > backup_date:
-        return _("Backup (older: {date})", date=b_date_str), _("Local save (newer: {date})", date=s_date_str)
-    return _("Backup (same date: {date})", date=b_date_str), _("Local save (same date: {date})", date=s_date_str)
+def _build_conflict_date_texts(backup_date: Optional[datetime], local_date: Optional[datetime]) -> Tuple[str, str]:
+    b_str = backup_date.strftime("%Y-%m-%d %H:%M:%S") if backup_date else "?"
+    l_str = local_date.strftime("%Y-%m-%d %H:%M:%S") if local_date else "?"
+    if backup_date and local_date and backup_date > local_date:
+        return _("Backup (newer: {date})", date=b_str), _("Local save (older: {date})", date=l_str)
+    if backup_date and local_date and local_date > backup_date:
+        return _("Backup (older: {date})", date=b_str), _("Local save (newer: {date})", date=l_str)
+    return _("Backup (same date: {date})", date=b_str), _("Local save (same date: {date})", date=l_str)
 
 
-def _format_conflict_dialog_message(context: SaveConflictContext) -> str:
-    text_backup, text_local = _build_conflict_date_texts(context.backup_date, context.steamdeck_date)
-    changes_backup = _(" (changes)") if context.hash_backup != context.hash_backup_record else _(" (same)")
-    changes_local = _(" (changes)") if context.hash_local != context.hash_local_record else _(" (same)")
+def _change_label(changed: Optional[bool]) -> str:
+    if changed is None:
+        return "?"
+    return _(" (changes)") if changed else _(" (same)")
 
+
+def format_conflict_message(info: ConflictInfo) -> str:
+    """Pango markup describing a conflict. Every interpolated value is escaped."""
     transfer_info = ""
-    if context.last_action:
-        if context.last_action == "local":
+    if info.last_action:
+        if info.last_action == "local":
             dir_desc = _("Local save -> Backup repository")
-        elif context.last_action == "backup":
+        elif info.last_action == "backup":
             dir_desc = _("Backup repository -> Local save")
         else:
-            dir_desc = str(context.last_action)
-        date_str = f" ({context.last_sync_date})" if context.last_sync_date else ""
-        transfer_info = f"\n\n<b>{_('Last synchronization transfer')}:</b>\n• {_('Direction')}: {dir_desc}{date_str}"
+            dir_desc = str(info.last_action)
+        date_str = f" ({info.last_sync})" if info.last_sync else ""
+        transfer_info = (
+            f"\n\n<b>{ui.escape(_('Last synchronization transfer'))}:</b>\n"
+            f"• {ui.escape(_('Direction'))}: {ui.escape(dir_desc + date_str)}"
+        )
 
-    additional_message = ""
-    if context.hash_backup_record is None or context.hash_local_record is None:
-        additional_message = "\n\n⚠️ " + _("No previous sync record exists for this game.")
+    additional = ""
+    if info.local_changed is None and info.backup_changed is None:
+        additional = "\n\n⚠️ " + ui.escape(_("No previous sync record exists for this game."))
 
-    header = _("Changes detected in save files for:\n<b>{game}</b>", game=context.game_name)
-    prompt_q = _("Which file do you want to preserve?")
-    label_backup_hash = _("Backup files (hash): {status}", status=changes_backup)
-    label_local_hash = _("Local files (hash): {status}", status=changes_local)
-
-    return (
-        f"{header}{additional_message}{transfer_info}\n\n"
-        f"<b>{prompt_q}</b>\n\n"
-        f"<b>1. {text_backup}</b>\n"
-        f"<b>2. {text_local}</b>\n\n"
-        f"{label_backup_hash}\n"
-        f"{label_local_hash}"
+    header = _("Changes detected in save files for:\n<b>{game}</b>", game=ui.escape(info.game_name))
+    details = ui.escape(
+        f"{_('Backup files (hash): {status}', status=_change_label(info.backup_changed))}\n"
+        f"{_('Local files (hash): {status}', status=_change_label(info.local_changed))}\n"
+        f"{_('Path')}: {info.local_path}\n"
+        f"{_('Folder')}: {info.archive.parent.name}"
     )
+    return f"{header}{additional}{transfer_info}\n\n<b>{ui.escape(_('Which file do you want to preserve?'))}</b>\n\n{details}"
 
 
-def _execute_conflict_dialog(message: str) -> str:
-    backend = ui.get_dialog_backend()
-    if backend == "kdialog":
-        cmd = [
-            "kdialog",
-            f"--title={_('Save Game Conflict')}",
-            f"--warningyesnocancel={message}",
-            f"--yes-label={_('Use Backup (1)')}",
-            f"--no-label={_('Use Local (2)')}",
-        ]
-        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        if result.returncode == 0:
-            return "backup"
-        if result.returncode == 1:
-            return "local"
-        return "cancel"
+def show_sync_conflict_dialog(info: ConflictInfo) -> Optional[str]:
+    """Asks which side of a conflict to keep: ``"backup"``, ``"local"`` or ``None`` (skip).
 
-    cmd = [
-        "zenity",
-        "--question",
-        f"--title={_('Save Game Conflict')}",
-        f"--text={message}",
-        f"--ok-label={_('Use Backup (1)')}",
-        f"--cancel-label={_('Use Local (2)')}",
-        f"--extra-button={_('Cancel')}",
-        "--width=700",
-        "--height=400",
-    ]
-    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    cancel_text = _("Cancel")
-    stdout_text = result.stdout.strip()
-    stderr_text = result.stderr.strip()
-
-    if stdout_text in (cancel_text, "Cancel") or stderr_text in (cancel_text, "Cancel"):
-        return "cancel"
-    if result.returncode == 0:
-        return "backup"
-    if result.returncode == 1 and not stdout_text:
-        return "local"
-    return "cancel"
-
-
-def show_sync_conflict_dialog(context: SaveConflictContext) -> str:
-    """
-    Displays an interactive Zenity dialog detailing timestamp, transfer direction, and SHA-256 hash
-    discrepancies, prompting the user to choose between local or backup state.
+    The skip option is the default, so dismissing the dialog never overwrites data.
     """
     try:
-        message = _format_conflict_dialog_message(context)
-        return _execute_conflict_dialog(message)
+        text_backup, text_local = _build_conflict_date_texts(info.archive_mtime, info.local_mtime)
+        choice = ui.show_radiolist(
+            title=_("Save Game Conflict"),
+            text=format_conflict_message(info),
+            items=[
+                ("backup", text_backup, False),
+                ("local", text_local, False),
+                ("skip", _("Skip this game for now (decide later)"), True),
+            ],
+            width=720,
+            height=460,
+            markup=True,
+        )
     except Exception as e:
         logger.error(f"Error in conflict dialog: {e}")
         ui.show_error(title=_("Error"), text=_("Error showing conflict dialog: {error}", error=str(e)))
-        return "cancel"
+        return None
+    return choice if choice in ("backup", "local") else None

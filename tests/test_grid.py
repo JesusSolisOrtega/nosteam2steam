@@ -1,19 +1,24 @@
 """Unit tests for Steam grid artwork downloading and fallback cascade."""
 
-import unittest
-from unittest.mock import patch, MagicMock
-import tempfile
 from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
 
 from nosteam2steam.steam.grid import (
-    search_steam_app_id,
-    get_steam_images,
     get_gog_images,
+    get_steam_images,
     save_grid_images,
+    search_steam_app_id,
 )
 
 
 class TestGrid(unittest.TestCase):
+    def setUp(self):
+        from nosteam2steam.steam.grid import miss_cache
+
+        miss_cache.reset()
+
     def test_get_steam_images(self):
         urls = get_steam_images("367520")
         self.assertIn("header", urls)
@@ -22,7 +27,7 @@ class TestGrid(unittest.TestCase):
         self.assertIn("library_600x900", urls)
         self.assertEqual(urls["library_600x900"], "https://cdn.akamai.steamstatic.com/steam/apps/367520/library_600x900.jpg")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_get_gog_images(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -40,7 +45,7 @@ class TestGrid(unittest.TestCase):
         self.assertEqual(gog_imgs["background"], "https://images-1.gog-statics.com/bg.jpg")
         self.assertEqual(gog_imgs["logo"], "https://images-1.gog-statics.com/logo.png")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
     def test_search_steam_app_id_success(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -53,7 +58,24 @@ class TestGrid(unittest.TestCase):
         appid = search_steam_app_id("Hollow Knight")
         self.assertEqual(appid, "367520")
 
-    @patch("requests.get")
+    @patch("requests.Session.get")
+    def test_search_steam_app_id_needs_the_same_title(self, mock_get):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "items": [
+                {"id": 1030300, "name": "Hollow Knight: Silksong"},
+                {"id": 598190, "name": "Hollow Knight - Official Soundtrack"},
+                {"id": 367520, "name": "Hollow Knight"},
+            ]
+        }
+        mock_get.return_value = mock_resp
+        self.assertEqual(search_steam_app_id("Hollow Knight"), "367520")
+
+        mock_resp.json.return_value = {"items": [{"id": 2146170, "name": "Baten Kaitos I & II HD Remaster"}]}
+        self.assertIsNone(search_steam_app_id("Baten Kaitos"))
+
+    @patch("requests.Session.get")
     def test_search_steam_app_id_not_found(self, mock_get):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -168,3 +190,86 @@ class TestGrid(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestArtworkMissCache(unittest.TestCase):
+    def setUp(self):
+        from nosteam2steam.steam.grid import miss_cache
+
+        miss_cache.reset()
+
+    @patch("requests.Session.get")
+    def test_404_is_not_requested_again_and_survives_restart(self, mock_get):
+        from nosteam2steam.steam.grid import download_image, miss_cache
+
+        mock_get.return_value = MagicMock(status_code=404, content=b"")
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_file = str(Path(tmp) / "misses.json")
+            miss_cache.load(cache_file)
+            target = str(Path(tmp) / "img.jpg")
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertEqual(mock_get.call_count, 1)
+            miss_cache.save()
+
+            miss_cache.reset()
+            miss_cache.load(cache_file)
+            self.assertFalse(download_image("https://example.invalid/a.jpg", target))
+            self.assertEqual(mock_get.call_count, 1)
+
+    @patch("requests.Session.get")
+    def test_network_errors_are_not_cached(self, mock_get):
+        from nosteam2steam.steam.grid import download_image
+
+        mock_get.side_effect = OSError("offline")
+        with tempfile.TemporaryDirectory() as tmp:
+            target = str(Path(tmp) / "img.jpg")
+            download_image("https://example.invalid/b.jpg", target)
+            download_image("https://example.invalid/b.jpg", target)
+        self.assertEqual(mock_get.call_count, 2)
+
+
+class TestDeleteGameImages(unittest.TestCase):
+    def test_only_artwork_of_nosteam2steam_shortcuts_is_deleted(self):
+        """The grid and icons folders also hold the artwork of Steam games and of shortcuts
+        made by the user or other tools (Steam ROM Manager); only ours is deleted, also
+        the artwork of an AppID a game had before."""
+        from nosteam2steam import dialogs
+        from nosteam2steam.steam.ids import generate_app_id, generate_short_app_id
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = UserStateDatabase(str(Path(tmp) / "state.sqlite3"), auto_migrate=False)
+            exe, old_exe = "/games/Iratus/Iratus.exe", "/games/Iratus/bin/Iratus.exe"
+            short, long_id = generate_short_app_id(exe, "Iratus"), generate_app_id(exe, "Iratus")
+            old_short, old_long = generate_short_app_id(old_exe, "Iratus"), generate_app_id(old_exe, "Iratus")
+            db.save_steam_shortcuts({
+                "Iratus": {"install_dir": "Iratus", "exe_path": exe, "app_id_short": short, "app_id_long": long_id}
+            })
+            db.record_id_association("Iratus", "steam_short", old_short)
+            foreign_short = generate_short_app_id("/roms/snes/game.sfc", "SNES Game")
+            foreign_long = generate_app_id("/roms/snes/game.sfc", "SNES Game")
+
+            config = Path(tmp) / "userdata" / "123" / "config"
+            ours = [
+                f"grid/{short}.jpg", f"grid/{short}p.jpg", f"grid/{short}_hero.jpg", f"grid/{short}_logo.png",
+                f"grid/{short}.json", f"grid/{long_id}.jpg", f"icons/{short}.ico",
+                f"grid/{old_short}p.jpg", f"grid/{old_long}.jpg", f"icons/{old_short}.png",
+            ]
+            kept = [
+                "grid/588650.jpg", "grid/588650p.png", "grid/588650_hero.jpg", "grid/588650_logo.png",
+                f"grid/{foreign_short}p.png", f"grid/{foreign_long}.png", f"icons/{foreign_short}.png",
+                f"grid/{short}_notes.txt", "grid/readme.txt",
+            ]
+            for rel in ours + kept:
+                (config / rel).parent.mkdir(parents=True, exist_ok=True)
+                (config / rel).write_bytes(b"x")
+
+            with patch.object(dialogs, "STEAM_USERDATA_DIR", str(Path(tmp) / "userdata")), \
+                 patch.object(dialogs, "get_current_user", return_value="123"), \
+                 patch("nosteam2steam.user_state.get_user_state_db", return_value=db):
+                self.assertTrue(dialogs.delete_games_images())
+
+            remaining = sorted(str(p.relative_to(config)) for p in config.rglob("*") if p.is_file())
+            self.assertEqual(remaining, sorted(kept))
+            db.close()

@@ -4,8 +4,15 @@ import logging
 import os
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from nosteam2steam.config import GENERIC_EXECUTABLE_STEMS, IGNORED_FILES
-from nosteam2steam.identification.heuristics import clean_executable_name, simple_match_score
+from nosteam2steam.config import GENERIC_EXECUTABLE_STEMS
+from nosteam2steam.identification.heuristics import (
+    clean_executable_name,
+    clean_folder_name,
+    is_ignored_executable,
+    normalize_title,
+    rank_executables,
+    simple_match_score,
+)
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.scanner import (
     DirectoryCache,
@@ -15,6 +22,10 @@ from nosteam2steam.identification.scanner import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Minimum simple_match_score for a fuzzy catalogue match: a whole-word containment must
+# cover at least a third of the longer title, so one shared word ("Deep") is not enough.
+FUZZY_ACCEPT_SCORE = 70
 
 
 class CandidateResolver:
@@ -42,7 +53,7 @@ class CandidateResolver:
         root_items: List[Dict[str, Any]] = []
         for f in entries:
             stem, ext = os.path.splitext(f)
-            if ext.lower() == ".exe" and stem.lower() not in IGNORED_FILES:
+            if ext.lower() == ".exe" and not is_ignored_executable(stem):
                 full_path = os.path.join(folder_path, f)
                 if os.path.isfile(full_path):
                     root_items.append({"path": full_path, "depth": 0, "type": "file"})
@@ -93,7 +104,7 @@ class CandidateResolver:
                 return match
 
             # 3. Java runtime match
-            if match := self._match_java(jre_paths):
+            if match := self._match_java(jre_paths, folder_name):
                 return match
 
             # 4. Fuzzy lexical matching
@@ -114,15 +125,17 @@ class CandidateResolver:
             if itype == "file":
                 fname = os.path.basename(path_str)
                 stem, ext = os.path.splitext(fname)
-                if ext.lower() == ".exe" and stem.lower() not in IGNORED_FILES:
-                    norm = normalize_path(path_str)
+                if ext.lower() == ".exe" and not is_ignored_executable(stem):
+                    # Keep the real casing: the path is launched on a case-sensitive
+                    # filesystem. Only the lookup key is lowercased.
+                    real_path = os.path.normpath(path_str)
                     exes.append(
                         {
-                            "path": norm,
+                            "path": real_path,
                             "filename": fname,
                             "stem": stem,
                             "stem_lower": stem.lower(),
-                            "rel_path": normalize_path(os.path.relpath(norm, self.sync_folder)),
+                            "rel_path": normalize_path(os.path.relpath(real_path, self.sync_folder)),
                             "depth": int(item.get("depth", 0)),
                         }
                     )
@@ -180,7 +193,7 @@ class CandidateResolver:
         candidates.sort(key=lambda c: len(c[0]["rel_path"]), reverse=True)
         best_exe, xml_game_name = candidates[0]
         meta = (
-            self.repository.get_by_path(best_exe["rel_path"])
+            self._get_by_launch_path(best_exe["rel_path"])
             or self.repository.get_by_exe(best_exe["filename"])
             or self.repository.get_by_name(xml_game_name)
         )
@@ -194,7 +207,11 @@ class CandidateResolver:
         matches = self.repository.get_by_exes(exe_filenames) if hasattr(self.repository, "get_by_exes") else {}
 
         for exe in sorted(exes, key=lambda x: x["depth"]):
-            meta = matches.get(exe["filename"].lower()) or self.repository.get_by_path(exe["rel_path"]) or self.repository.get_by_exe(exe["filename"])
+            meta = (
+                matches.get(exe["filename"].lower())
+                or self._get_by_launch_path(exe["rel_path"])
+                or self.repository.get_by_exe(exe["filename"])
+            )
             if meta:
                 stem = exe["stem_lower"]
                 if stem in GENERIC_EXECUTABLE_STEMS and folder_name:
@@ -203,17 +220,40 @@ class CandidateResolver:
                 return self._format_match(exe["path"], meta)
         return None
 
-    def _match_java(self, jre_paths: Dict[str, Optional[str]]) -> Optional[Dict[str, Any]]:
+    def _match_java(
+        self, jre_paths: Dict[str, Optional[str]], folder_name: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        """Matches a game shipped with its own Java runtime through ``jre*/bin/java(w).exe``.
+
+        Many catalogue games launch a bundled ``javaw.exe``, so the executable name alone
+        does not tell them apart: the catalogue title must also fit the folder name.
+        """
         search_order = ["jre_x64", "jre"] if is_64bit_system() else ["jre", "jre_x64"]
         for jre_key in search_order:
             if not (base := jre_paths.get(jre_key)):
                 continue
             for jexe in ("javaw.exe", "java.exe"):
                 jpath = os.path.join(base, "bin", jexe)
-                if os.path.exists(jpath):
-                    rel = normalize_path(os.path.relpath(jpath, self.sync_folder))
-                    if meta := (self.repository.get_by_path(rel) or self.repository.get_by_exe(jexe)):
-                        return self._format_match(jpath, meta)
+                if not os.path.exists(jpath):
+                    continue
+                rel = normalize_path(os.path.relpath(jpath, self.sync_folder))
+                meta = self._get_by_launch_path(rel) or self.repository.get_by_exe(jexe)
+                if meta and folder_name and simple_match_score(folder_name, meta.get("game_name", "")) >= 50:
+                    return self._format_match(jpath, meta)
+        return None
+
+    def _get_by_launch_path(self, rel_path: str) -> Optional[Dict[str, Any]]:
+        """Looks an executable up by its Ludusavi launch path.
+
+        Ludusavi launch paths are relative to the install folder (``<base>/bin/game.exe``
+        is indexed as ``bin/game.exe``), and that folder can be any ancestor of the
+        executable below the sync folder, so every suffix of two or more components is
+        tried, longest first. A bare file name is left to ``get_by_exe``.
+        """
+        parts = [p for p in rel_path.split("/") if p not in ("", ".", "..")]
+        for start in range(len(parts) - 1):
+            if meta := self.repository.get_by_path("/".join(parts[start:])):
+                return meta
         return None
 
     def _find_direct_exe_match(self, exes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -222,7 +262,7 @@ class CandidateResolver:
             if stem in GENERIC_EXECUTABLE_STEMS:
                 continue
             meta = (
-                self.repository.get_by_path(exe["rel_path"])
+                self._get_by_launch_path(exe["rel_path"])
                 or self.repository.get_by_exe(exe["filename"])
                 or self.repository.get_by_name(exe["stem_lower"])
             )
@@ -232,40 +272,52 @@ class CandidateResolver:
 
     @staticmethod
     def _collect_fuzzy_search_terms(folder_name: str, exes: List[Dict[str, Any]]) -> Set[str]:
-        search_terms = {folder_name.lower()}
+        """Whole titles the folder may carry: its name (raw and cleaned) and its executable names."""
+        search_terms = {normalize_title(folder_name), clean_folder_name(folder_name)}
         for exe in exes:
             stem = exe["stem_lower"]
             if stem in GENERIC_EXECUTABLE_STEMS:
                 continue
-            search_terms.add(stem)
-            search_terms.update(stem.split())
-            cleaned = clean_executable_name(exe["path"]).lower()
+            search_terms.add(normalize_title(stem))
+            cleaned = normalize_title(clean_executable_name(exe["path"]))
             if cleaned and cleaned not in GENERIC_EXECUTABLE_STEMS:
                 search_terms.add(cleaned)
+        search_terms.discard("")
         return search_terms
 
+    @staticmethod
+    def _best_exe_path(exes: List[Dict[str, Any]], game_name: str) -> str:
+        return rank_executables([e["path"] for e in exes], game_name)[0]
+
     def _find_best_fuzzy_match(
-        self, search_terms: Set[str], fallback_exe_path: str
+        self, search_terms: Set[str], exes: List[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
-        terms_list = list(search_terms)
+        # Words only fetch candidates; each candidate is then scored against whole titles,
+        # so a single shared word cannot pick a game on its own.
+        tokens = sorted({word for term in search_terms for word in term.split() if len(word) > 2})
         candidates = (
-            self.repository.get_fuzzy_matches_by_tokens(terms_list)
+            self.repository.get_fuzzy_matches_by_tokens(tokens)
             if hasattr(self.repository, "get_fuzzy_matches_by_tokens")
-            else [m for t in terms_list for m in self.repository.get_fuzzy_matches(t)]
+            else [m for t in tokens for m in self.repository.get_fuzzy_matches(t)]
         )
 
         best_match, best_score = None, 0
         for match in candidates:
             game_name = match.get("game_name", "")
-            for term in search_terms:
-                score = simple_match_score(term, game_name)
-                if score > best_score:
-                    best_score, best_match = score, match
-                    if best_score == 100:
-                        return self._format_match(fallback_exe_path, best_match)
+            score = max(simple_match_score(term, game_name) for term in search_terms)
+            if score > best_score:
+                best_score, best_match = score, match
+                if best_score == 100:
+                    break
 
-        if best_match and best_score >= 50:
-            return self._format_match(fallback_exe_path, best_match)
+        if best_match and best_score >= FUZZY_ACCEPT_SCORE:
+            return self._format_match(self._best_exe_path(exes, best_match.get("game_name", "")), best_match)
+        return None
+
+    def _match_by_folder_name(self, folder_name: str, exes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        for name in dict.fromkeys((folder_name, clean_folder_name(folder_name))):
+            if name and (meta := self.repository.get_by_name(name)):
+                return self._format_match(self._best_exe_path(exes, meta.get("game_name", name)), meta)
         return None
 
     def _match_fuzzy(self, folder_name: str, exes: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -276,20 +328,17 @@ class CandidateResolver:
         if direct_match:
             return direct_match
 
+        if name_match := self._match_by_folder_name(folder_name, exes):
+            return name_match
+
         search_terms = self._collect_fuzzy_search_terms(folder_name, exes)
-        fuzzy_match = self._find_best_fuzzy_match(search_terms, exes[0]["path"])
+        fuzzy_match = self._find_best_fuzzy_match(search_terms, exes)
         if fuzzy_match:
             return fuzzy_match
 
-        best_exe = max(exes, key=lambda x: len(x["stem"]))
-        return {
-            "exe_path": best_exe["path"],
-            "game_name": folder_name,
-            "steam_id": "",
-            "lutris_id": "",
-            "gog_id": "",
-            "files": {},
-        }
+        # Unknown to the catalogue: left to the user, who confirms it in the manual
+        # addition assistant (GameMatcher records the folder as an unmatched candidate).
+        return None
 
     @staticmethod
     def _format_match(exe_path: str, meta: Dict[str, Any]) -> Dict[str, Any]:

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 import json
 import logging
+import re
 import sqlite3
 import threading
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -17,6 +18,11 @@ __all__ = [
     "InstallDirMapping",
     "build_manifest_database",
 ]
+
+
+def _alphanumeric(name: str) -> str:
+    """A name lowercased without punctuation or spaces, as the backup tools compare names."""
+    return re.sub(r"[^\w]", "", str(name or "").lower())
 
 
 def _format_gbm_config_row(row: Tuple[Any, ...]) -> Dict[str, Any]:
@@ -180,6 +186,17 @@ class ManifestDatabase:
         if alt_entry and alt_entry.get("gbm_config"):
             return alt_entry["gbm_config"]
 
+        # As the first versions did: the same name without punctuation or spaces
+        # ("Iratus Lord of the Dead" / "Iratus: Lord of the Dead"). The list is small.
+        wanted = _alphanumeric(name)
+        if wanted:
+            cur.execute(
+                "SELECT game_name, gbm_id, process_name, windows_path, is_folder, file_type, exclude_list, os, tags_json "
+                "FROM gbm_configs ORDER BY rowid"
+            )
+            for row in cur.fetchall():
+                if _alphanumeric(row[0]) == wanted:
+                    return _format_gbm_config_row(row)
         return None
 
     def get_xml_game_name(self, stem: str) -> Optional[str]:
@@ -215,20 +232,29 @@ class ManifestDatabase:
         return [_format_manifest_entry(r) for r in rows]
 
     def get_fuzzy_matches_by_tokens(self, tokens: List[str], limit: int = 100) -> List[Dict[str, Any]]:
-        if not tokens:
-            return []
-        norm_tokens = [t.lower() for t in tokens if t]
+        """Games sharing title words with ``tokens``, those sharing the most words first.
+
+        Common words ("the" alone is in thousands of titles) would otherwise fill the
+        limit with arbitrary games before the relevant ones are reached.
+        """
+        norm_tokens = sorted({t.lower() for t in tokens if t})
         if not norm_tokens:
             return []
         cur = self.get_connection().cursor()
         placeholders = ",".join("?" for _ in norm_tokens)
         query = f"""
-            SELECT DISTINCT {_SELECT_GAME_FIELDS}
-            FROM ludusavi_fuzzy f
+            SELECT {_SELECT_GAME_FIELDS}
+            FROM (
+                SELECT game_id, COUNT(DISTINCT token) AS hits
+                FROM ludusavi_fuzzy
+                WHERE token IN ({placeholders})
+                GROUP BY game_id
+                ORDER BY hits DESC, game_id
+                LIMIT ?
+            ) f
             JOIN ludusavi_games g ON f.game_id = g.id
             LEFT JOIN gbm_configs c ON g.id = c.game_id
-            WHERE f.token IN ({placeholders})
-            LIMIT ?
+            ORDER BY f.hits DESC, g.id
         """
         cur.execute(query, (*norm_tokens, limit))
         rows = cur.fetchall()

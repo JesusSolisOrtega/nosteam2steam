@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "请输入或确认游戏名称：\n(执行文件: {exe})",
   "Select Matching Game": "选择匹配的游戏条目",
   "Multiple matching titles were found. Select the correct entry:": "检测到多个匹配条目，请选择正确的游戏：",
+  "Search with another title...": "使用其他标题搜索...",
+  "Register as '{game}' without catalog data": "以 '{game}' 登记（不含目录数据）",
+  "No matching titles were found for '{game}'.": "未找到与 '{game}' 匹配的标题。",
   "Game Registered": "游戏注册成功",
   "'{game}' has been successfully registered in NoSteam2Steam.": "'{game}' 已成功登记至 NoSteam2Steam。",
   "Add to Steam": "添加至Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "存储管理",
   "Select a storage maintenance task:": "选择存储维护任务：",
   "Settings and System Tools": "设置与系统工具",
-  "Select a configuration or maintenance option:": "选择配置或维护选项："
+  "Select a configuration or maintenance option:": "选择配置或维护选项：",
+  "Backup": "备份",
+  "Conflicts left for later: {names}": "待处理的冲突：{names}",
+  "Errors (see log): {names}": "错误（请查看日志）：{names}",
+  "Local save": "本地存档",
+  "New backups created: {count}": "新建备份：{count}",
+  "Rollback failed. See the log for details.": "回滚失败。详情请查看日志。",
+  "Skip this game for now (decide later)": "暂时跳过此游戏（稍后决定）",
+  "Synchronized/verified saves: {count}": "已同步/已验证的存档：{count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing 冲突副本（已忽略；请保留正确的版本并删除其余副本）：{names}",
+  "Executables found in '{folder}':": "在 '{folder}' 中找到的可执行文件："
 }

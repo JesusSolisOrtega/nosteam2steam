@@ -21,14 +21,14 @@ if missing_deps:
     print(f"Error: {msg}", file=sys.stderr)
     sys.exit(1)
 
-from nosteam2steam import ui
-from nosteam2steam.i18n import _, set_language
-from nosteam2steam.steam import shortcuts
-from nosteam2steam.backup import manager as backup_manager, run_sync
+from nosteam2steam import config, ui
+from nosteam2steam.backup import manager as backup_manager
+from nosteam2steam.backup import run_sync
 from nosteam2steam.desktop import install_desktop_entry, uninstall_desktop_entry
-from nosteam2steam.identification import manual_adder
-from nosteam2steam.identification import data_manager
 from nosteam2steam.dialogs import show_settings_menu
+from nosteam2steam.i18n import _, set_language
+from nosteam2steam.identification import data_manager, manual_adder
+from nosteam2steam.steam import shortcuts
 from nosteam2steam.storage import show_storage_menu
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ def parse_arguments(argv: Optional[List[str]] = None) -> argparse.Namespace:
         "-q",
         "--quiet",
         action="store_true",
-        help="Suppress graphical dialog notifications and progress prompts.",
+        help="Never open dialogs in CLI mode (conflicts are skipped and logged); in menu mode, hide summaries.",
     )
     parser.add_argument(
         "--migrate",
@@ -137,16 +137,40 @@ def show_main_menu() -> Optional[str]:
     )
 
 
+def _print_sync_report(report: Dict[str, Any]) -> None:
+    print(
+        f"Saves synchronized/verified: {report.get('synced', 0)} "
+        f"(uploaded {report.get('pushed', 0)}, restored {report.get('pulled', 0)}), "
+        f"new backups: {report.get('created', 0)}"
+    )
+    if report.get("conflicts"):
+        print("Conflicts left unresolved (run the save manager to decide): " + ", ".join(report["conflicts"]))
+    if report.get("failed"):
+        print("Errors (see log): " + ", ".join(sorted(set(report["failed"]))))
+    if report.get("conflict_copies"):
+        print(
+            "Syncthing conflict copies (ignored; keep the right version and delete the rest): "
+            + ", ".join(report["conflict_copies"])
+        )
+
+
+def _run_save_sync() -> Dict[str, Any]:
+    try:
+        report = run_sync()
+    except Exception as e:
+        logger.error(f"Sync error: {e}", exc_info=True)
+        return {}
+    _print_sync_report(report)
+    return report
+
+
 def _run_cli_commands(args: argparse.Namespace) -> bool:
     """Executes headless command line tasks if corresponding flags are passed."""
     if args.sync:
         logger.info("Executing automated sync pipeline via CLI...")
         data_manager.main()
         shortcuts.main()
-        try:
-            run_sync()
-        except Exception as e:
-            logger.error(f"Sync error: {e}")
+        _run_save_sync()
         return True
 
     if args.add_games:
@@ -157,7 +181,7 @@ def _run_cli_commands(args: argparse.Namespace) -> bool:
 
     if args.sync_saves:
         logger.info("Executing save game synchronization via CLI...")
-        backup_manager.main()
+        _run_save_sync()
         return True
 
     if args.clean_config:
@@ -289,7 +313,7 @@ def _handle_menu_auto_sync(quiet: bool = False) -> None:
     res_shortcuts = shortcuts.main() or {}
     res_sync: Dict[str, Any] = {}
     try:
-        res_sync = run_sync() or {}
+        res_sync = run_sync(interactive=True) or {}
     except Exception as e:
         logger.error(f"Sync error: {e}")
 
@@ -308,6 +332,12 @@ def _handle_menu_auto_sync(quiet: bool = False) -> None:
             synced=res_sync.get("synced", 0),
             created=res_sync.get("created", 0),
         )
+        if res_sync.get("conflicts"):
+            summary_text += "\n\n" + _("Conflicts left for later: {names}", names=", ".join(res_sync["conflicts"]))
+        if res_sync.get("conflict_copies"):
+            summary_text += "\n\n" + _(
+                "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}", names=", ".join(res_sync["conflict_copies"])
+            )
         ui.show_info(
             title=_("Synchronization Completed"),
             text=summary_text,
@@ -347,11 +377,40 @@ def _get_menu_dispatcher(quiet: bool = False) -> Dict[str, Callable[[], Any]]:
     }
 
 
+_CLI_FLAGS = (
+    "sync",
+    "add_games",
+    "sync_saves",
+    "clean_config",
+    "install_desktop",
+    "uninstall_desktop",
+    "migrate",
+    "restore_lost_saves",
+    "storage_audit",
+    "inspect_orphans",
+    "clean_orphans",
+    "purge_bak",
+)
+
+
+def _startup() -> None:
+    """Process-wide initialization, run once before any command."""
+    migrated = config.migrate_legacy_data_dir()
+    config.ensure_data_dirs()
+    config.configure_logging()
+    if migrated:
+        logger.info(f"Migrated legacy data directory into {migrated}")
+
+
 def main(argv=None):
     args = parse_arguments(argv)
+    _startup()
 
     if args.lang:
         set_language(args.lang, persist=False)
+
+    if any(getattr(args, flag, None) for flag in _CLI_FLAGS) and args.quiet:
+        ui.set_backend("none")
 
     if _run_cli_commands(args):
         return

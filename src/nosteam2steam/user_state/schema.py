@@ -3,6 +3,7 @@
 import json
 import logging
 import sqlite3
+
 from nosteam2steam.user_state.rows import upsert_single_steam_shortcut
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,12 @@ def init_schema(cur: sqlite3.Cursor) -> None:
             context_signature TEXT,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             is_active INTEGER DEFAULT 1
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS app_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT
         )
     """)
     upgrade_legacy_tables_if_needed(cur)

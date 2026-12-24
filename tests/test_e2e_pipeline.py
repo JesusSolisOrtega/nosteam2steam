@@ -6,8 +6,8 @@ import unittest
 from unittest.mock import patch
 
 from nosteam2steam.app import main as app_main
-from nosteam2steam.backup.manager import run_sync
 from nosteam2steam.backup.lost_saves import restore_lost_saves
+from nosteam2steam.backup.manager import run_sync
 from nosteam2steam.steam.shortcuts import main as shortcuts_main
 from nosteam2steam.steam.vdf_binary import load_shortcuts
 from nosteam2steam.user_state import UserStateDatabase
@@ -136,16 +136,15 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.user_state.USER_STATE_DB_FILE", str(self.user_state_db_file)), \
              patch("nosteam2steam.user_state.get_user_state_db", return_value=self.db), \
              patch("nosteam2steam.user_state.factory.get_user_state_db", return_value=self.db), \
-             patch("nosteam2steam.config.STEAMDECK_PATH", self.compatdata_dir), \
-             patch("nosteam2steam.backup.creator.STEAMDECK_PATH", self.compatdata_dir), \
+             patch("nosteam2steam.backup.creator.STEAM_COMPATDATA_DIR", self.compatdata_dir), \
              patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
-             patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
+             patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.config.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.creator.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.inventory.get_backups_directory", return_value=self.backups_dir), \
              patch("nosteam2steam.backup.manager.get_backups_directory", return_value=self.backups_dir):
 
-            sync_res = run_sync(db_or_path=self.db)
+            sync_res = run_sync(db=self.db)
             self.assertGreaterEqual(sync_res.get("created", 0), 1)
 
             # Verify that real .7z archive exists on disk
@@ -169,7 +168,7 @@ class TestE2EPipeline(unittest.TestCase):
             self.assertEqual(len(self.db.get_backup_inventory()), 0)
 
             # Run restore_lost_saves in auto mode
-            restore_lost_saves(db_or_path=self.db, search_mode="auto", backups_path=self.backups_dir)
+            restore_lost_saves(db=self.db, search_mode="auto", backups_path=self.backups_dir)
 
             # Verify that Hades backup was successfully recovered from the historical prefix
             reloaded_inv = self.db.get_backup_inventory()
@@ -190,7 +189,7 @@ class TestE2EPipeline(unittest.TestCase):
              patch("nosteam2steam.identification.scanner.get_sync_folders", return_value=[str(self.games_dir)]), \
              patch("nosteam2steam.identification.lutris.LutrisDataEnhancer.enhance_with_lutris_data", return_value={}), \
              patch("nosteam2steam.steam.grid.save_grid_images", return_value={}), \
-             patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
+             patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.steam.environment.get_all_compatdata_dirs", return_value=[self.compatdata_dir]), \
              patch("nosteam2steam.config.get_backups_directory", return_value=self.backups_dir):
 
@@ -202,6 +201,7 @@ class TestE2EPipeline(unittest.TestCase):
     def test_e2e_storage_audit_and_reclamation_lifecycle(self):
         """Validates Stage 5 E2E lifecycle: storage audit, orphan prefix cleaning, and verified .bak purge."""
         import py7zr
+
         from nosteam2steam.steam.vdf_binary import write_object
         from nosteam2steam.storage import (
             OrphanPrefixInspector,

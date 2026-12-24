@@ -269,6 +269,7 @@ class TestUserState(unittest.TestCase):
 
     def test_cli_migrate(self):
         import argparse
+
         from nosteam2steam.app import _run_cli_commands
 
         args = argparse.Namespace(
@@ -366,3 +367,61 @@ class TestUserState(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOneShotLegacyImport(unittest.TestCase):
+    def test_legacy_json_is_imported_once_and_not_resurrected(self):
+        import json
+        from unittest.mock import patch
+
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            games_json = Path(tmp_dir) / "games.json"
+            games_json.write_text(json.dumps({"Hades": {"name": "Hades", "exe_path": "/g/Hades.exe"}}), encoding="utf-8")
+            db_path = str(Path(tmp_dir) / "state.sqlite3")
+            with patch("nosteam2steam.user_state.DEFAULT_GAMES_INFO_PATH", str(games_json)):
+                db = UserStateDatabase(db_path)
+                self.assertIn("Hades", db.get_installed_games())
+                db.clear_game_data()
+                db.close()
+
+                reopened = UserStateDatabase(db_path)
+                self.assertEqual(reopened.get_installed_games(), {}, "cleared data must stay cleared")
+                reopened.close()
+
+
+class TestDataDirMigration(unittest.TestCase):
+    def test_legacy_dir_is_migrated_once(self):
+        from unittest.mock import patch
+
+        from nosteam2steam import config
+
+        with tempfile.TemporaryDirectory() as tmp_home:
+            legacy = Path(tmp_home) / "noSteam2Steam_Data"
+            legacy.mkdir()
+            (legacy / "sync_folders.txt").write_text("/games\n", encoding="utf-8")
+            xdg = Path(tmp_home) / "xdg"
+            with patch.dict(os.environ, {"XDG_DATA_HOME": str(xdg)}), patch("pathlib.Path.home", return_value=Path(tmp_home)):
+                self.assertEqual(config.get_nosteam2steam_dir(), xdg / "noSteam2Steam")
+                migrated = config.migrate_legacy_data_dir()
+                assert migrated is not None
+                self.assertEqual(migrated, xdg / "noSteam2Steam")
+                self.assertTrue((migrated / "sync_folders.txt").exists())
+
+                (migrated / "sync_folders.txt").unlink()
+                self.assertIsNone(config.migrate_legacy_data_dir(), "migration runs only once")
+                self.assertFalse((migrated / "sync_folders.txt").exists())
+
+    def test_importing_config_has_no_side_effects(self):
+        import subprocess
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp_home:
+            env = {**os.environ, "HOME": tmp_home, "XDG_DATA_HOME": os.path.join(tmp_home, "data")}
+            src = str(Path(__file__).resolve().parents[1] / "src")
+            env["PYTHONPATH"] = src
+            code = "import logging, nosteam2steam.config as c; print(len(logging.getLogger().handlers))"
+            out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout.strip(), "0", "importing config must not configure logging")
+            self.assertFalse(os.path.exists(os.path.join(tmp_home, "data", "noSteam2Steam")), "nor create directories")

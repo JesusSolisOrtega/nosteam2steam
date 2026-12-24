@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "أدخل أو أكد عنوان هذه اللعبة:\n(الملف التنفيذي: {exe})",
   "Select Matching Game": "تحديد اللعبة المطابقة",
   "Multiple matching titles were found. Select the correct entry:": "تم العثور على عدة عناوين مطابقة. حدد الإدخال الصحيح:",
+  "Search with another title...": "البحث بعنوان آخر...",
+  "Register as '{game}' without catalog data": "التسجيل باسم '{game}' دون بيانات الفهرس",
+  "No matching titles were found for '{game}'.": "لم يتم العثور على عناوين مطابقة لـ '{game}'.",
   "Game Registered": "تم تسجيل اللعبة",
   "{game} has been successfully registered in NoSteam2Steam.": "تم تسجيل '{game}' بنجاح في NoSteam2Steam.",
   "Add to Steam": "إضافة إلى Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "إدارة التخزين",
   "Select a storage maintenance task:": "حدد مهمة صيانة التخزين:",
   "Settings and System Tools": "الإعدادات وأدوات النظام",
-  "Select a configuration or maintenance option:": "حدد خيار الإعداد أو الصيانة:"
+  "Select a configuration or maintenance option:": "حدد خيار الإعداد أو الصيانة:",
+  "Backup": "نسخة احتياطية",
+  "Conflicts left for later: {names}": "تعارضات مؤجلة: {names}",
+  "Errors (see log): {names}": "أخطاء (راجع السجل): {names}",
+  "Local save": "الحفظ المحلي",
+  "New backups created: {count}": "نسخ احتياطية جديدة: {count}",
+  "Rollback failed. See the log for details.": "فشل التراجع. راجع السجل لمزيد من التفاصيل.",
+  "Skip this game for now (decide later)": "تخطَّ هذه اللعبة الآن (قرر لاحقًا)",
+  "Synchronized/verified saves: {count}": "عمليات الحفظ المتزامنة/المتحقق منها: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "نسخ تعارض Syncthing (تم تجاهلها؛ احتفظ بالإصدار الصحيح واحذف الباقي): {names}",
+  "Executables found in '{folder}':": "الملفات التنفيذية الموجودة في '{folder}':"
 }

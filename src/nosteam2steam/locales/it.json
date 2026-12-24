@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "Inserisci o conferma il titolo del gioco:\n(Eseguibile: {exe})",
   "Select Matching Game": "Seleziona Gioco Corrispondente",
   "Multiple matching titles were found. Select the correct entry:": "Trovati più titoli corrispondenti. Seleziona la voce corretta:",
+  "Search with another title...": "Cerca con un altro titolo...",
+  "Register as '{game}' without catalog data": "Registra come '{game}' senza dati del catalogo",
+  "No matching titles were found for '{game}'.": "Nessun titolo corrispondente trovato per '{game}'.",
   "Game Registered": "Gioco Registrato",
   "'{game}' has been successfully registered in NoSteam2Steam.": "'{game}' è stato registrato con successo in NoSteam2Steam.",
   "Add to Steam": "Aggiungi a Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "Gestione archiviazione",
   "Select a storage maintenance task:": "Seleziona un'attività di manutenzione dell'archiviazione:",
   "Settings and System Tools": "Impostazioni e strumenti di sistema",
-  "Select a configuration or maintenance option:": "Seleziona un'opzione di configurazione o manutenzione:"
+  "Select a configuration or maintenance option:": "Seleziona un'opzione di configurazione o manutenzione:",
+  "Backup": "Backup",
+  "Conflicts left for later: {names}": "Conflitti in sospeso: {names}",
+  "Errors (see log): {names}": "Errori (vedi log): {names}",
+  "Local save": "Salvataggio locale",
+  "New backups created: {count}": "Nuovi backup creati: {count}",
+  "Rollback failed. See the log for details.": "Ripristino non riuscito. Consulta il log per i dettagli.",
+  "Skip this game for now (decide later)": "Salta questo gioco per ora (decidi più tardi)",
+  "Synchronized/verified saves: {count}": "Salvataggi sincronizzati/verificati: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copie di conflitto di Syncthing (ignorate; conserva la versione corretta ed elimina le altre): {names}",
+  "Executables found in '{folder}':": "Eseguibili trovati in '{folder}':"
 }

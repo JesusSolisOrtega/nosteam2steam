@@ -6,16 +6,15 @@ from pathlib import Path
 from typing import List
 
 from nosteam2steam import ui
-from nosteam2steam.i18n import _
 from nosteam2steam.atomic import atomic_write
 from nosteam2steam.config import (
     ALTERNATIVE_BACKUPS_PATH_FILE,
     DEFAULT_BACKUPS_PATH,
     SCRIPT_DIR,
-    STEAM_USERDATA_DIR,
     SYNC_FOLDERS_FILE,
 )
-from nosteam2steam.steam.environment import get_current_user
+from nosteam2steam.i18n import _
+from nosteam2steam.steam.environment import STEAM_USERDATA_DIR, get_current_user
 
 logger = logging.getLogger(__name__)
 
@@ -73,34 +72,30 @@ def delete_current_config(game_data: bool = True, saves: bool = True, indexes: b
 
 
 def delete_games_images() -> bool:
-    """Deletes cached grid artwork and icons from Steam userdata config."""
+    """Deletes the grid artwork and icons of the shortcuts NoSteam2Steam created (current
+    and earlier AppIDs). Artwork of Steam games and of other shortcuts is kept."""
     user = get_current_user()
     if not user:
         logger.info("Could not determine current user")
         return False
+    try:
+        from nosteam2steam.user_state import get_user_state_db
 
-    steam_config_path = Path(STEAM_USERDATA_DIR) / user / "config"
-    folders_to_clear = ["grid", "icons"]
+        owned = get_user_state_db().get_owned_shortcut_appids()
+    except Exception as e:
+        logger.error(f"Could not read the AppIDs of NoSteam2Steam shortcuts; no image was deleted: {e}")
+        return False
 
-    success = True
-    for folder in folders_to_clear:
-        folder_path = steam_config_path / folder
-        try:
-            if folder_path.exists():
-                for item in folder_path.iterdir():
-                    if item.is_file():
-                        item.unlink()
-        except Exception as e:
-            logger.error(f"Error cleaning {folder_path}: {e}")
-            success = False
+    from nosteam2steam.steam.grid import remove_shortcut_artwork
 
-    return success
+    return remove_shortcut_artwork(str(Path(STEAM_USERDATA_DIR) / user / "config"), owned)
 
 
 def _execute_config_cleanup(selection: str) -> bool:
     cleanup_map = {
         "1": lambda: delete_current_config(game_data=True, saves=True, indexes=True),
-        "2": lambda: delete_current_config(game_data=True, saves=True, indexes=True) and delete_games_images(),
+        # Images first: the configuration holds the AppIDs that tell our artwork apart.
+        "2": lambda: all([delete_games_images(), delete_current_config(game_data=True, saves=True, indexes=True)]),
         "3": lambda: delete_current_config(game_data=True, saves=False, indexes=False),
         "4": lambda: delete_current_config(game_data=False, saves=True, indexes=False),
         "5": delete_games_images,

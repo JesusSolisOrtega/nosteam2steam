@@ -15,9 +15,8 @@ license = { text = "Custom - Educational and Personal Use" }
 dependencies = [
     "requests>=2.31.0",
     "vdf>=3.4",
-    "py7zr>=0.20.5",
+    "py7zr>=1.0.0",
     "pefile>=2023.2.7",
-    "lxml>=4.9.3",
     "PyYAML>=6.0",
 ]
 
@@ -46,11 +45,17 @@ select = [
     "F",    # Pyflakes logic errors, undefined names
     "E9",   # Syntax errors
     "W6",   # Deprecated features
+    "B",    # flake8-bugbear: likely bugs (mutable defaults, loop closures, ...)
+    "I",    # import sorting
 ]
 ignore = [
     "E501", # Line length
     "E402", # Module level import placement (dynamic Zenity CLI)
 ]
+
+[tool.ruff.lint.isort]
+force-sort-within-sections = true
+known-first-party = ["nosteam2steam", "tests"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

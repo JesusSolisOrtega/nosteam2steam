@@ -1,22 +1,17 @@
 """Tests specifically validating portability and behavior on Steam Deck / SteamOS."""
 
-import unittest
-import tempfile
 import os
-import shutil
 from pathlib import Path
+import shutil
+import tempfile
+import unittest
 from unittest.mock import patch
 
-from nosteam2steam.config import (
-    get_latest_proton_ge,
-    get_latest_proton,
-    get_proton_version,
-    get_current_user,
-    generate_app_id,
-    generate_short_app_id,
-)
-from nosteam2steam.identification.manual_adder import clean_executable_name
 from nosteam2steam.backup.path_converter import transform_path_from_windows_to_proton
+from nosteam2steam.identification.manual_adder import clean_executable_name
+from nosteam2steam.steam.compat import get_latest_proton, get_latest_proton_ge, get_proton_version
+from nosteam2steam.steam.environment import get_current_user
+from nosteam2steam.steam.ids import generate_app_id, generate_short_app_id
 
 
 class TestSteamOSCompatibility(unittest.TestCase):
@@ -46,7 +41,7 @@ class TestSteamOSCompatibility(unittest.TestCase):
             (tools_dir / "GE-Proton10-1").mkdir()
             (tools_dir / "GE-Proton8-26").mkdir()
 
-            with patch("nosteam2steam.config.PROTON_GE_DIRS", [str(tools_dir)]):
+            with patch("nosteam2steam.steam.compat.PROTON_GE_DIRS", [str(tools_dir)]):
                 selected = get_latest_proton_ge()
                 self.assertEqual(
                     selected, "GE-Proton10-1", "GE-Proton version comparison must be numeric, not lexicographical."
@@ -54,33 +49,29 @@ class TestSteamOSCompatibility(unittest.TestCase):
                 self.assertEqual(get_proton_version(), "GE-Proton10-1")
 
     def test_proton_official_version_sorting_and_experimental_fallback(self):
-        """Ensure Proton Experimental is prioritized, and falls back to latest numbered Proton (e.g. 9.0 > 8.0)."""
+        """The latest numbered Proton (10.0 > 9.0) is preferred; Experimental is the fallback."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             common_dir = Path(tmp_dir) / "steamapps" / "common"
             common_dir.mkdir(parents=True)
 
-            (common_dir / "Proton 7.0").mkdir()
             (common_dir / "Proton 8.0").mkdir()
-            (common_dir / "Proton 9.0").mkdir()
+            (common_dir / "Proton 9.0 (Beta)").mkdir()
+            (common_dir / "Proton 10.0").mkdir()
             (common_dir / "Proton Experimental").mkdir()
+            (common_dir / "Proton EasyAntiCheat Runtime").mkdir()
 
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton Experimental")
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
+                self.assertEqual(get_latest_proton(), "Proton 10.0")
 
-            # Remove Experimental to test fallback to highest numbered Proton
-            shutil.rmtree(common_dir / "Proton Experimental")
+            shutil.rmtree(common_dir / "Proton 10.0")
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
+                self.assertEqual(get_latest_proton(), "Proton 9.0 (Beta)")
 
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton 9.0")
-
-            # Remove Proton 9.0 to ensure 8.0 is selected next
-            shutil.rmtree(common_dir / "Proton 9.0")
-
-            with patch("nosteam2steam.config.PROTON_DIRS", [str(common_dir)]):
-                selected = get_latest_proton()
-                self.assertEqual(selected, "Proton 8.0")
+            # Only Experimental left
+            for name in ("Proton 8.0", "Proton 9.0 (Beta)"):
+                shutil.rmtree(common_dir / name)
+            with patch("nosteam2steam.steam.compat.PROTON_DIRS", [str(common_dir)]):
+                self.assertEqual(get_latest_proton(), "Proton Experimental")
 
     def test_get_current_user_with_steamdeck_loginusers(self):
         """Simulate SteamOS loginusers.vdf with Steam Deck 64-bit ID."""
@@ -107,7 +98,7 @@ class TestSteamOSCompatibility(unittest.TestCase):
             tmp_path = str(Path(tmp_dir) / "loginusers.vdf")
             Path(tmp_path).write_text(mock_vdf_content, encoding="utf-8")
 
-            with patch("nosteam2steam.config.LOGINUSERS_PATHS", [tmp_path]):
+            with patch("nosteam2steam.steam.environment.LOGINUSERS_PATHS", [tmp_path]):
                 current_user = get_current_user()
                 # 76561198012345678 - 76561197960265728 = 52079950
                 self.assertEqual(current_user, "52079950")
@@ -172,3 +163,49 @@ class TestSteamOSCompatibility(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCompatToolInternalNames(unittest.TestCase):
+    def test_official_proton_folder_names_map_to_internal_names(self):
+        from nosteam2steam.steam.compat import compat_tool_internal_name
+
+        cases = {
+            "Proton Experimental": "proton_experimental",
+            "Proton - Experimental": "proton_experimental",
+            "Proton Hotfix": "proton_hotfix",
+            "Proton 9.0 (Beta)": "proton_9",
+            "Proton 8.0": "proton_8",
+            "Proton 5.13": "proton_513",
+            "Proton 3.16": "proton_316",
+        }
+        for folder, expected in cases.items():
+            self.assertEqual(compat_tool_internal_name(folder), expected, folder)
+
+    def test_custom_tool_reads_compatibilitytool_vdf(self):
+        from nosteam2steam.steam.compat import compat_tool_internal_name
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tool = Path(tmp_dir) / "GE-Proton9-20"
+            tool.mkdir()
+            (tool / "compatibilitytool.vdf").write_text(
+                '"compatibilitytools"\n{\n "compat_tools"\n {\n  "GE-Proton9-20-custom"\n  {\n   "install_path" "."\n  }\n }\n}\n',
+                encoding="utf-8",
+            )
+            with patch("nosteam2steam.steam.compat.PROTON_GE_DIRS", [tmp_dir]):
+                self.assertEqual(compat_tool_internal_name("GE-Proton9-20"), "GE-Proton9-20-custom")
+            self.assertEqual(compat_tool_internal_name(str(tool)), "GE-Proton9-20-custom")
+            self.assertEqual(compat_tool_internal_name("GE-Proton8-1"), "GE-Proton8-1")
+
+    def test_config_vdf_receives_internal_name(self):
+        import vdf
+
+        from nosteam2steam.steam import compat
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config_vdf = Path(tmp_dir) / "config.vdf"
+            config_vdf.write_text('"InstallConfigStore"\n{\n}\n', encoding="utf-8")
+            with patch.object(compat, "CONFIG_VDF_PATH", str(config_vdf)):
+                compat.set_proton_compat_tools({"3000000000": "Proton 9.0 (Beta)"})
+            data = vdf.loads(config_vdf.read_text(encoding="utf-8"))
+            mapping = data["InstallConfigStore"]["Software"]["Valve"]["Steam"]["CompatToolMapping"]
+            self.assertEqual(mapping["3000000000"]["name"], "proton_9")

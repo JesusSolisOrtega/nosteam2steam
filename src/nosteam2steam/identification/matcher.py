@@ -1,13 +1,11 @@
 """Fuzzy title matching and executable heuristic detection subsystem."""
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 import os
-from pathlib import Path
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple
 
 from nosteam2steam.config import (
-    ASSET_DIRS,
     DEFAULT_SYNC_FOLDER,
     IGNORED_DIRS,
     INDEX_DIR,
@@ -15,7 +13,12 @@ from nosteam2steam.config import (
     YAML_FILE,
 )
 from nosteam2steam.identification.candidates import CandidateResolver
-from nosteam2steam.identification.data_manager import GameDataManager
+from nosteam2steam.identification.data_manager import GameDataManager, is_launchable
+from nosteam2steam.identification.heuristics import (
+    clean_folder_name,
+    is_installer_executable,
+    rank_executables,
+)
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.platform import PlatformResolver
 from nosteam2steam.identification.scanner import (
@@ -96,8 +99,12 @@ class GameMatcher:
         unmatched_candidates = self._process_folders_cascade(folders_to_process)
         logger.info(f"Final matches found: {len(self.matches)}")
 
-        if unmatched_candidates:
-            self._save_unmatched_candidates(unmatched_candidates)
+        # Folders of games already registered (e.g. unknown games added by older
+        # versions) have their shortcut: they are not offered for manual addition again.
+        live_games = {k: g for k, g in data_manager.get_current_data().items() if is_launchable(g)}
+        registered = data_manager.get_excluded_folders(self.sync_folder, live_games)
+        unmatched_candidates = [c for c in unmatched_candidates if c["folder_name"].lower() not in registered]
+        self._save_unmatched_candidates(self.sync_folder, unmatched_candidates)
 
         return self.matches
 
@@ -161,58 +168,12 @@ class GameMatcher:
             if item.get("type") == "file"
             and item.get("depth", 0) <= 3
             and item["path"].lower().endswith(".exe")
-            and not any(
-                p in os.path.basename(item["path"]).lower()
-                for p in ["unins", "setup", "crash", "unitycrash", "redist"]
-            )
+            and not is_installer_executable(item["path"])
         ]
         if not exes:
             return None
-        exes.sort(key=lambda p: (len(Path(p).parts), len(Path(p).name)))
-        return {
-            "folder_name": folder,
-            "folder_path": folder_path,
-            "exe_path": exes[0],
-            "all_exes": exes,
-        }
-
-    def _record_unmatched_candidates(self, unmatched_folders: List[Tuple[str, str]]) -> None:
-        """Records folders and executable candidates that could not be automatically matched."""
-        candidates = []
-        for folder, folder_path in unmatched_folders:
-            items = self.dir_cache.get_tree(folder_path, self.max_depth)
-            if items is not None:
-                if candidate := self._extract_unmatched_from_items(folder, folder_path, items):
-                    candidates.append(candidate)
-                continue
-
-            if candidate := self._scan_folder_for_unmatched(folder, folder_path):
-                candidates.append(candidate)
-
-        if candidates:
-            self._save_unmatched_candidates(candidates)
-
-    @staticmethod
-    def _scan_folder_for_unmatched(folder: str, folder_path: str) -> Optional[Dict[str, Any]]:
-        exes = []
-        try:
-            for root, dirs, files in os.walk(folder_path):
-                dirs[:] = [d for d in dirs if not d.startswith(".") and d.lower() not in ASSET_DIRS]
-                rel_parts = Path(root).relative_to(folder_path).parts
-                if len(rel_parts) > 3:
-                    dirs.clear()
-                    continue
-                for f in files:
-                    if f.lower().endswith(".exe") and not any(
-                        p in f.lower() for p in ["unins", "setup", "crash", "unitycrash", "redist"]
-                    ):
-                        exes.append(os.path.join(root, f))
-        except OSError:
-            pass
-
-        if not exes:
-            return None
-        exes.sort(key=lambda p: (len(Path(p).parts), len(Path(p).name)))
+        # The name closest to the folder's title first, as for identified games (§2.5).
+        exes = rank_executables(exes, clean_folder_name(folder))
         return {
             "folder_name": folder,
             "folder_path": folder_path,
@@ -221,14 +182,23 @@ class GameMatcher:
         }
 
     @staticmethod
-    def _save_unmatched_candidates(candidates: List[Dict[str, Any]]) -> None:
-        """Saves unmatched candidates to UserStateDatabase."""
-        if not candidates:
-            return
+    def _save_unmatched_candidates(sync_folder: str, candidates: List[Dict[str, Any]]) -> None:
+        """Replaces the unmatched candidates of ``sync_folder``, keeping other folders' ones.
+
+        Identification runs once per sync folder; replacing the whole table would leave
+        only the last folder's candidates.
+        """
         try:
             from nosteam2steam.user_state import get_user_state_db
 
-            get_user_state_db().save_unmatched_candidates(candidates)
-            logger.info(f"Recorded {len(candidates)} unmatched candidate titles to UserStateDatabase")
+            db = get_user_state_db()
+            root = os.path.normcase(os.path.normpath(sync_folder)) + os.sep
+            kept = [
+                c for c in db.get_unmatched_candidates()
+                if not os.path.normcase(os.path.normpath(str(c.get("folder_path", "")))).startswith(root)
+            ]
+            db.save_unmatched_candidates(kept + candidates)
+            if candidates:
+                logger.info(f"Recorded {len(candidates)} unmatched candidate titles to UserStateDatabase")
         except Exception as e:
             logger.debug(f"Could not save unmatched candidates to SQLite: {e}")

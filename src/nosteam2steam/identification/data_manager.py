@@ -1,18 +1,20 @@
 import logging
 import os
+from pathlib import Path
 import threading
 import time
 from typing import Any, Dict, Optional, Set
 
+from nosteam2steam.identification.heuristics import is_ignored_executable, is_installer_executable
 from nosteam2steam.identification.lutris import LutrisDataEnhancer
-from nosteam2steam.user_state import UserStateDatabase, resolve_user_state_db
+from nosteam2steam.user_state import UserStateDatabase, user_db
 
 logger = logging.getLogger(__name__)
 
 
 class GameDataManager:
-    def __init__(self, db_or_path: Optional[Any] = None):
-        self.db: UserStateDatabase = resolve_user_state_db(db_or_path, legacy_json_type="games")
+    def __init__(self, db: Optional[UserStateDatabase] = None):
+        self.db: UserStateDatabase = user_db(db)
         self.data: Dict[str, Dict[str, Any]] = self._load_existing_data()
         self.lock = threading.Lock()
 
@@ -96,21 +98,60 @@ class GameDataManager:
         for data in user_selected_games.values():
             if "exe_path" in data:
                 exe_path = os.path.normcase(os.path.normpath(data["exe_path"]))
-                if exe_path.startswith(sync_folder_normalized):
+                if exe_path.startswith(sync_folder_normalized + os.sep):
                     rel_path = os.path.relpath(os.path.dirname(exe_path), sync_folder_normalized)
-                    if os.sep not in rel_path:
-                        continue
+                    if rel_path in ("", os.curdir):
+                        continue  # executable directly in the sync folder: no game folder to skip
                     top_subfolder = rel_path.split(os.sep)[0]
                     excluded.add(top_subfolder.lower())
 
         return excluded
 
 
+def is_launchable(entry: Dict[str, Any]) -> bool:
+    """True when a registered game can get a Steam shortcut.
+
+    Its executable must exist, and a game identified automatically must not point to an
+    installer or tool (older versions could register a GOG installer or an uninstaller).
+    A game added by the user keeps its executable whatever it is called. Entries that
+    are not launchable stay in the database as a record; they just get no shortcut.
+    """
+    exe = os.path.expanduser(str(entry.get("exe_path") or ""))
+    if not exe or not os.path.exists(exe):
+        return False
+    return bool(entry.get("user_selected")) or not is_installer_executable(exe)
+
+
+def keep_known_executable(
+    folder: str, previous: Optional[Dict[str, Any]], found: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Keeps the executable a registered game already had, while it is still valid.
+
+    The Steam shortcut AppID is derived from the executable path, and Proton keeps one
+    prefix per AppID. If a later identification chose another executable of the same
+    game (better heuristics, a new ``*.console.exe`` next to the old one...), the old
+    shortcut would stay, since its executable still exists, next to a new one with a
+    new prefix. The previous executable is therefore kept while it exists, lies in the
+    same game folder and is not an installer or tool.
+    """
+    old = (previous or {}).get("exe_path") or ""
+    new = found.get("exe_path") or ""
+    if not old or not new or old == new:
+        return found
+    if not os.path.isfile(old) or is_ignored_executable(os.path.splitext(os.path.basename(old))[0]):
+        return found
+    game_dir = next((p for p in Path(new).parents if p.name == folder), None)
+    if game_dir is None or game_dir not in Path(old).parents:
+        return found
+    logger.info(f"{folder}: keeping executable {old} (identification found {new})")
+    return {**found, "exe_path": old}
+
+
 def load_user_selected_games(
-    db_or_path: Optional[Any] = None,
+    db: Optional[UserStateDatabase] = None,
 ) -> Dict[str, Dict[str, Any]]:
     """Convenience helper to retrieve confirmed games from user state."""
-    return GameDataManager(db_or_path).get_user_selected_games()
+    return GameDataManager(db).get_user_selected_games()
 
 
 def get_excluded_folders(sync_folder: str, user_selected_games: Dict[str, Dict[str, Any]]) -> Set[str]:
@@ -119,9 +160,9 @@ def get_excluded_folders(sync_folder: str, user_selected_games: Dict[str, Dict[s
 
 
 def main():
-    from nosteam2steam.identification.identifier import run_identification
     from nosteam2steam import ui
     from nosteam2steam.i18n import _
+    from nosteam2steam.identification.identifier import run_identification
 
     with ui.progress_dialog("NoSteam2Steam", _("Searching for games on the system...")) as progress:
         start_time = time.time()
@@ -136,6 +177,7 @@ def main():
         to_enhance = {}
         cached_enhanced = {}
         for folder, gdata in associate_data.items():
+            gdata = keep_known_executable(folder, existing_data.get(folder), gdata)
             gname = gdata.get("game_name", "")
             existing_entry = existing_data.get(folder) or next(
                 (v for v in existing_data.values() if v.get("name") == gname), None

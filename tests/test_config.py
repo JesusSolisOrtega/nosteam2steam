@@ -1,18 +1,18 @@
 """Unit tests for configuration, path resolution, and ID generation."""
 
-import unittest
 import os
 from pathlib import Path
+import unittest
 from unittest.mock import patch
 
-from nosteam2steam.config import (
+from nosteam2steam.config import get_nosteam2steam_dir
+from nosteam2steam.steam.ids import (
+    STEAMID64_BASE,
+    accountid_to_steamid64,
     generate_app_id,
     generate_short_app_id,
     generate_shortcut_id,
     steamid64_to_accountid,
-    accountid_to_steamid64,
-    get_nosteam2steam_dir,
-    STEAMID64_BASE,
 )
 
 

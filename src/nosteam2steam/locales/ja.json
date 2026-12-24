@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "ゲームタイトルを入力または確認してください:\n(実行ファイル: {exe})",
   "Select Matching Game": "一致するゲームの選択",
   "Multiple matching titles were found. Select the correct entry:": "複数の候補が見つかりました。該当するタイトルを選択してください:",
+  "Search with another title...": "別のタイトルで検索...",
+  "Register as '{game}' without catalog data": "カタログデータなしで '{game}' として登録",
+  "No matching titles were found for '{game}'.": "'{game}' に一致するタイトルが見つかりませんでした。",
   "Game Registered": "ゲーム登録完了",
   "'{game}' has been successfully registered in NoSteam2Steam.": "'{game}' が NoSteam2Steam に正常に登録されました。",
   "Add to Steam": "Steamに追加",
@@ -232,5 +235,15 @@
   "Storage Management": "ストレージ管理",
   "Select a storage maintenance task:": "ストレージメンテナンスタスクを選択してください：",
   "Settings and System Tools": "設定とシステムツール",
-  "Select a configuration or maintenance option:": "設定またはメンテナンスのオプションを選択してください："
+  "Select a configuration or maintenance option:": "設定またはメンテナンスのオプションを選択してください：",
+  "Backup": "バックアップ",
+  "Conflicts left for later: {names}": "保留中の競合: {names}",
+  "Errors (see log): {names}": "エラー (ログを参照): {names}",
+  "Local save": "ローカルのセーブ",
+  "New backups created: {count}": "新しく作成されたバックアップ: {count}",
+  "Rollback failed. See the log for details.": "ロールバックに失敗しました。詳細はログを確認してください。",
+  "Skip this game for now (decide later)": "今はこのゲームをスキップ (後で決める)",
+  "Synchronized/verified saves: {count}": "同期/確認済みのセーブ: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing の競合コピー（無視されます。正しいバージョンを残し、残りは削除してください）: {names}",
+  "Executables found in '{folder}':": "'{folder}' で見つかった実行可能ファイル:"
 }

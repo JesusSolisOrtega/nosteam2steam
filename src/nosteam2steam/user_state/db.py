@@ -5,7 +5,8 @@ import logging
 import os
 import sqlite3
 import threading
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from nosteam2steam.atomic import atomic_write
 from nosteam2steam.config import (
@@ -27,6 +28,12 @@ from nosteam2steam.user_state.rows import (
 from nosteam2steam.user_state.schema import init_schema
 
 logger = logging.getLogger(__name__)
+
+INVENTORY_FINGERPRINT_KEY = "inventory_fingerprint"
+INVENTORY_GENERATED_AT_KEY = "inventory_generated_at"
+
+# PRAGMA user_version once the one-shot import of legacy JSON files has run.
+LEGACY_IMPORT_SCHEMA_VERSION = 1
 
 
 class UserStateDatabase:
@@ -59,7 +66,13 @@ class UserStateDatabase:
         conn.commit()
 
         if auto_migrate:
-            self.run_legacy_auto_migrations()
+            # Legacy JSON files are imported once per database. Re-importing whenever a
+            # table is empty would resurrect data the user deliberately cleared.
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version < LEGACY_IMPORT_SCHEMA_VERSION:
+                self.run_legacy_auto_migrations()
+                conn.execute(f"PRAGMA user_version = {LEGACY_IMPORT_SCHEMA_VERSION}")
+                conn.commit()
 
     def run_legacy_auto_migrations(self) -> None:
         """Executes independent legacy JSON migrations for each table if absent."""
@@ -249,13 +262,22 @@ class UserStateDatabase:
         cur.execute("SELECT game_name, inventory_json FROM backup_inventory")
         return {row[0]: json.loads(row[1]) for row in cur.fetchall() if row[1]}
 
-    def save_backup_inventory(self, inventory: Dict[str, List[Dict[str, Any]]]) -> None:
+    def save_backup_inventory(
+        self, inventory: Dict[str, List[Dict[str, Any]]], fingerprint: Optional[str] = None
+    ) -> None:
+        """Replaces the inventory. ``fingerprint`` identifies the backups folder state it describes."""
         conn = self.get_connection()
         cur = conn.cursor()
         rows = [(name, json.dumps(entries, ensure_ascii=False)) for name, entries in inventory.items() if isinstance(entries, list)]
         cur.execute("DELETE FROM backup_inventory")
         if rows:
             cur.executemany("INSERT INTO backup_inventory VALUES (?, ?)", rows)
+        meta = {INVENTORY_FINGERPRINT_KEY: fingerprint, INVENTORY_GENERATED_AT_KEY: str(time.time())}
+        for key, value in meta.items():
+            if value is None:
+                cur.execute("DELETE FROM app_meta WHERE key = ?", (key,))
+            else:
+                cur.execute("INSERT OR REPLACE INTO app_meta VALUES (?, ?)", (key, value))
         conn.commit()
 
         if DEBUG_EXPORT_JSON:
@@ -264,6 +286,30 @@ class UserStateDatabase:
                     json.dump(inventory, f, indent=4, ensure_ascii=False)
             except Exception as e:
                 logger.debug(f"Debug JSON export failed for games_backups_inventory.json: {e}")
+
+    def get_inventory_state(self) -> Tuple[Optional[str], Optional[float]]:
+        """Fingerprint and generation time (epoch seconds) stored with the inventory."""
+        fingerprint = self.get_meta(INVENTORY_FINGERPRINT_KEY)
+        generated_at = self.get_meta(INVENTORY_GENERATED_AT_KEY)
+        try:
+            return fingerprint, float(generated_at) if generated_at else None
+        except ValueError:
+            return fingerprint, None
+
+    # --- Small key/value settings ---
+    def get_meta(self, key: str) -> Optional[str]:
+        cur = self.get_connection().cursor()
+        cur.execute("SELECT value FROM app_meta WHERE key = ?", (key,))
+        row = cur.fetchone()
+        return str(row[0]) if row and row[0] is not None else None
+
+    def set_meta(self, key: str, value: Optional[str]) -> None:
+        conn = self.get_connection()
+        if value is None:
+            conn.execute("DELETE FROM app_meta WHERE key = ?", (key,))
+        else:
+            conn.execute("INSERT OR REPLACE INTO app_meta VALUES (?, ?)", (key, value))
+        conn.commit()
 
     # --- Sync Audit Records ---
     def get_sync_records(self) -> Dict[str, Dict[str, Any]]:
@@ -305,6 +351,9 @@ class UserStateDatabase:
         conn = self.get_connection()
         conn.execute("DELETE FROM backup_inventory")
         conn.execute("DELETE FROM sync_audit_records")
+        conn.execute(
+            "DELETE FROM app_meta WHERE key IN (?, ?)", (INVENTORY_FINGERPRINT_KEY, INVENTORY_GENERATED_AT_KEY)
+        )
         conn.commit()
 
     # --- Historical Identifier Tracking ---
@@ -362,6 +411,21 @@ class UserStateDatabase:
         )
         row = cur.fetchone()
         return str(row[0]) if row else None
+
+    def get_owned_shortcut_appids(self) -> Set[int]:
+        """Returns every short AppID this tool has ever generated (current and historical)."""
+        cur = self.get_connection().cursor()
+        cur.execute(
+            "SELECT app_id_short FROM installed_games WHERE app_id_short != '' "
+            "UNION SELECT id_value FROM game_id_history WHERE id_type = 'steam_short'"
+        )
+        owned: Set[int] = set()
+        for (value,) in cur.fetchall():
+            try:
+                owned.add(int(value) & 0xFFFFFFFF)
+            except (TypeError, ValueError):
+                continue
+        return owned
 
     def clear_id_history(self) -> None:
         """Purges historical identifier associations."""

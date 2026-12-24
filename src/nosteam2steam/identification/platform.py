@@ -4,9 +4,9 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from nosteam2steam.identification.heuristics import find_best_exe_in_folder
+from nosteam2steam.identification.heuristics import clean_folder_name, find_best_exe_in_folder
 from nosteam2steam.identification.manifests import ManifestRepository
 from nosteam2steam.identification.scanner import (
     DirectoryCache,
@@ -21,6 +21,15 @@ STEAM_PATTERNS = [
     re.compile(r"appid\s*=\s*(\d{3,})", re.IGNORECASE),
     re.compile(r"#\s*appid\s*[\r\n]+\s*id\s*=\s*(\d{3,})", re.IGNORECASE),
 ]
+
+# App ids that say nothing about the game: 480 is Valve's "Spacewar" test app, which
+# Steam emulators and unreleased builds put in steam_appid.txt by default. Looking it up
+# would name every such game "Spacewar".
+PLACEHOLDER_STEAM_APPIDS = frozenset({"480"})
+
+# Config files searched for an App ID; larger files are game data, not configuration.
+_CONFIG_EXTENSIONS = (".ini", ".txt", ".cfg", ".json")
+_MAX_CONFIG_SIZE = 1024 * 1024
 
 
 class PlatformDetector:
@@ -50,7 +59,30 @@ class PlatformDetector:
             path_str = str(item.get("path", ""))
             name_lower = os.path.basename(path_str).lower()
 
-            if name_lower.endswith((".ini", ".txt", ".cfg", ".json")):
+            if name_lower.endswith(_CONFIG_EXTENSIONS):
+                if info := PlatformDetector.handle_steam_pattern_detection(path_str):
+                    return info
+        return None
+
+    @staticmethod
+    def _detect_config_pattern_next_to_executables(items: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """App ID patterns in config files deeper than the shallow pass, next to an executable.
+
+        Steam emulator configs (``steam_emu.ini``...) sit next to the game's executable,
+        which in Unreal games is three levels down (``<Game>/Binaries/Win64``). The first
+        versions read every config file at any depth; only folders holding an executable
+        are read here.
+        """
+        exe_dirs = {
+            os.path.dirname(str(item.get("path", "")))
+            for item in items
+            if item.get("type") == "file" and str(item.get("path", "")).lower().endswith(".exe")
+        }
+        for item in items:
+            if item.get("type") != "file" or int(item.get("depth", 0)) <= 2:
+                continue
+            path_str = str(item.get("path", ""))
+            if os.path.dirname(path_str) in exe_dirs and path_str.lower().endswith(_CONFIG_EXTENSIONS):
                 if info := PlatformDetector.handle_steam_pattern_detection(path_str):
                     return info
         return None
@@ -61,6 +93,7 @@ class PlatformDetector:
         return (
             PlatformDetector._detect_explicit_manifest(items)
             or PlatformDetector._detect_shallow_config_pattern(items)
+            or PlatformDetector._detect_config_pattern_next_to_executables(items)
         )
 
     @staticmethod
@@ -122,6 +155,8 @@ class PlatformDetector:
     @staticmethod
     def handle_steam_pattern_detection(file_path: str) -> Optional[Dict[str, Any]]:
         try:
+            if os.path.getsize(file_path) > _MAX_CONFIG_SIZE:
+                return None
             content = ""
             for enc in ("utf-8", "latin-1"):
                 try:
@@ -173,19 +208,43 @@ def _resolve_steam_probe_exe(
 
 
 def _lookup_platform_metadata(
-    repository: ManifestRepository, steam_id: str, gog_id: str
-) -> Optional[Dict[str, Any]]:
-    if steam_id:
-        return repository.get_by_steam_id(steam_id)
-    if gog_id:
-        return repository.get_by_gog_id(gog_id)
-    return None
+    repository: ManifestRepository, steam_id: str, gog_id: str, names: Iterable[str] = ()
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Finds the catalogue entry of a platform match: by store id first, then by name.
+
+    Store ids found on disk are not always in the catalogue (a playtest or regional app
+    id, a game newer than the manifest, the 480 placeholder), so the title from the
+    platform file and the folder name are tried next. Returns the entry and whether it
+    was found by id.
+    """
+    meta = None
+    if steam_id and steam_id not in PLACEHOLDER_STEAM_APPIDS:
+        meta = repository.get_by_steam_id(steam_id)
+    elif gog_id:
+        meta = repository.get_by_gog_id(gog_id)
+    if meta:
+        return meta, True
+    for name in dict.fromkeys(n for raw in names if raw for n in (raw, clean_folder_name(raw))):
+        if meta := repository.get_by_name(name):
+            return meta, False
+    return None, False
 
 
 def _build_platform_result(
-    exe_path: str, game_name: str, steam_id: str, gog_id: str, meta: Optional[Dict[str, Any]]
+    exe_path: str,
+    game_name: str,
+    steam_id: str,
+    gog_id: str,
+    meta: Optional[Dict[str, Any]],
+    by_id: bool = True,
 ) -> Dict[str, Any]:
     meta_dict = meta or {}
+    if steam_id in PLACEHOLDER_STEAM_APPIDS:
+        steam_id = ""
+    if not by_id:
+        # Matched by name: the catalogue ids describe the game, the local ones did not resolve.
+        steam_id = meta_dict.get("steam_id") or steam_id
+        gog_id = meta_dict.get("gog_id") or gog_id
     res: Dict[str, Any] = {
         "exe_path": exe_path,
         "game_name": game_name,
@@ -223,18 +282,11 @@ class PlatformResolver:
                     data = info["data"]
                     gog_id = data.get("id", "")
                     raw_name = data.get("name", folder_name)
-                    meta = self.repository.get_by_gog_id(gog_id) if gog_id else None
+                    meta, by_id = _lookup_platform_metadata(self.repository, "", gog_id, (raw_name, folder_name))
                     game_name = (meta.get("game_name") if meta else None) or raw_name
                     known_exe = data.get("exe_path", "")
                     if known_exe and os.path.exists(known_exe):
-                        return {
-                            "exe_path": known_exe,
-                            "game_name": game_name,
-                            "steam_id": meta.get("steam_id", "") if meta else "",
-                            "lutris_id": meta.get("lutris_id", "") if meta else "",
-                            "gog_id": gog_id,
-                            "files": meta.get("files", {}) if meta else {},
-                        }
+                        return _build_platform_result(known_exe, game_name, "", gog_id, meta, by_id)
         return None
 
     def _probe_steam_appid(
@@ -248,11 +300,11 @@ class PlatformResolver:
             if not info:
                 continue
             steam_id = info["data"]["appid"]
-            meta = self.repository.get_by_steam_id(steam_id)
+            meta, by_id = _lookup_platform_metadata(self.repository, steam_id, "", (folder_name,))
             game_name = (meta.get("game_name") if meta else None) or folder_name
             exe_path = _resolve_steam_probe_exe(meta, folder_path, game_name)
             if exe_path:
-                return _build_platform_result(exe_path, game_name, steam_id, "", meta)
+                return _build_platform_result(exe_path, game_name, steam_id, "", meta, by_id)
         return None
 
     def _fast_probe(self, folder_name: str, folder_path: str) -> Optional[Dict[str, Any]]:
@@ -288,14 +340,14 @@ class PlatformResolver:
         gog_id = data.get("id", "") if platform == "gog" else ""
         raw_name = data.get("name", os.path.basename(folder_path))
 
-        meta = _lookup_platform_metadata(self.repository, steam_id, gog_id)
+        meta, by_id = _lookup_platform_metadata(self.repository, steam_id, gog_id, (raw_name, folder_name))
         game_name = (meta.get("game_name") if meta else None) or raw_name
         exe_path = self._resolve_binary(folder_path, meta, game_name, data, items)
 
         if not exe_path:
             return None
 
-        return _build_platform_result(exe_path, game_name, steam_id, gog_id, meta)
+        return _build_platform_result(exe_path, game_name, steam_id, gog_id, meta, by_id)
 
     @staticmethod
     def _resolve_binary(

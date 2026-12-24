@@ -1,6 +1,7 @@
 """Interactive storage management menu for NoSteam2Steam."""
 
 import logging
+
 from nosteam2steam import ui
 from nosteam2steam.i18n import _
 from nosteam2steam.storage.metrics import interactive_purge_baks, interactive_storage_audit

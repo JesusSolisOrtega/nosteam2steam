@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "Saisissez ou confirmez le titre du jeu:\n(Exécutable: {exe})",
   "Select Matching Game": "Sélectionner le Jeu Correspondant",
   "Multiple matching titles were found. Select the correct entry:": "Plusieurs correspondances trouvées. Sélectionnez l'entrée correcte:",
+  "Search with another title...": "Rechercher avec un autre titre...",
+  "Register as '{game}' without catalog data": "Enregistrer comme '{game}' sans données du catalogue",
+  "No matching titles were found for '{game}'.": "Aucun titre correspondant trouvé pour '{game}'.",
   "Game Registered": "Jeu Enregistré",
   "'{game}' has been successfully registered in NoSteam2Steam.": "'{game}' a été enregistré avec succès dans NoSteam2Steam.",
   "Add to Steam": "Ajouter à Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "Gestion du stockage",
   "Select a storage maintenance task:": "Sélectionnez une tâche de maintenance du stockage :",
   "Settings and System Tools": "Paramètres et outils système",
-  "Select a configuration or maintenance option:": "Sélectionnez une option de configuration ou de maintenance :"
+  "Select a configuration or maintenance option:": "Sélectionnez une option de configuration ou de maintenance :",
+  "Backup": "Sauvegarde",
+  "Conflicts left for later: {names}": "Conflits en attente : {names}",
+  "Errors (see log): {names}": "Erreurs (voir le journal) : {names}",
+  "Local save": "Sauvegarde locale",
+  "New backups created: {count}": "Nouvelles sauvegardes créées : {count}",
+  "Rollback failed. See the log for details.": "Échec de la restauration. Consultez le journal pour plus de détails.",
+  "Skip this game for now (decide later)": "Ignorer ce jeu pour l'instant (décider plus tard)",
+  "Synchronized/verified saves: {count}": "Sauvegardes synchronisées/vérifiées : {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copies de conflit Syncthing (ignorées ; conservez la bonne version et supprimez les autres) : {names}",
+  "Executables found in '{folder}':": "Exécutables trouvés dans '{folder}' :"
 }

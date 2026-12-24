@@ -6,10 +6,9 @@ import logging
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-import py7zr
-
 from nosteam2steam import ui
-from nosteam2steam.backup.creator import get_backups_directory
+from nosteam2steam.backup.archive import is_version_file, primary_archive_for_version, verify_archive_integrity
+from nosteam2steam.config import get_backups_directory
 from nosteam2steam.i18n import _
 from nosteam2steam.storage.orphan_inspector import (
     OrphanPrefixInspector,
@@ -64,19 +63,6 @@ class StorageAuditReport:
     total_managed_bytes: int
 
 
-def verify_archive_integrity(archive_path: Path) -> bool:
-    """Validates CRC32 digests and structural integrity of 7z archive using py7zr."""
-    if not archive_path.is_file() or archive_path.stat().st_size == 0:
-        return False
-    try:
-        with py7zr.SevenZipFile(archive_path, mode="r") as z:
-            res = z.test()
-            return res is None or res is True
-    except Exception as e:
-        logger.debug(f"Archive integrity check failed for {archive_path}: {e}")
-        return False
-
-
 def _scan_game_backup_folder(folder: Path) -> Optional[BackupGameMetric]:
     """Inspects a single game backup directory and sums 7z and bak files."""
     if not folder.is_dir():
@@ -98,7 +84,7 @@ def _scan_game_backup_folder(folder: Path) -> Optional[BackupGameMetric]:
                 total_bytes += stat.st_size
                 if stat.st_mtime > latest_mtime:
                     latest_mtime = stat.st_mtime
-            elif item.name.endswith(".7z.bak"):
+            elif is_version_file(item):
                 bak_count += 1
                 size = item.stat().st_size
                 bak_bytes += size
@@ -142,8 +128,7 @@ def collect_backup_metrics(backups_dir: Optional[Path] = None) -> List[BackupGam
 
 def _evaluate_single_bak_file(item: Path, game_folder: Path) -> BakCandidateInfo:
     """Evaluates whether a .bak file has an existing, intact primary .7z save archive."""
-    primary_name = item.name[:-4]
-    primary_path = item.with_name(primary_name)
+    primary_path = primary_archive_for_version(item)
     bak_size = item.stat().st_size
 
     if not primary_path.exists():
@@ -179,7 +164,7 @@ def collect_bak_candidates(backups_dir: Optional[Path] = None) -> List[BakCandid
             if not game_folder.is_dir():
                 continue
             for item in game_folder.iterdir():
-                if item.is_file() and item.name.endswith(".7z.bak"):
+                if item.is_file() and is_version_file(item):
                     candidates.append(_evaluate_single_bak_file(item, game_folder))
     except OSError as e:
         logger.debug(f"Error inspecting backup candidates in {target_dir}: {e}")

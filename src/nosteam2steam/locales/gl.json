@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "Introduza ou confirme o título deste xogo:\n(Executable: {exe})",
   "Select Matching Game": "Seleccionar Xogo Coincidente",
   "Multiple matching titles were found. Select the correct entry:": "Atopáronse múltiples títulos coincidentes. Seleccione a entrada correspondente:",
+  "Search with another title...": "Buscar con outro título...",
+  "Register as '{game}' without catalog data": "Rexistrar como '{game}' sen datos do catálogo",
+  "No matching titles were found for '{game}'.": "Non se atoparon títulos coincidentes para '{game}'.",
   "Game Registered": "Xogo Rexistrado",
   "{game} has been successfully registered in NoSteam2Steam.": "'{game}' foi rexistrado con éxito en NoSteam2Steam.",
   "Add to Steam": "Engadir a Steam",
@@ -232,5 +235,15 @@
   "Storage Management": "Xestión de almacenamento",
   "Select a storage maintenance task:": "Seleccione unha tarefa de mantemento de almacenamento:",
   "Settings and System Tools": "Axustes e ferramentas do sistema",
-  "Select a configuration or maintenance option:": "Seleccione unha opción de configuración ou mantemento:"
+  "Select a configuration or maintenance option:": "Seleccione unha opción de configuración ou mantemento:",
+  "Backup": "Copia de seguranza",
+  "Conflicts left for later: {names}": "Conflitos pendentes: {names}",
+  "Errors (see log): {names}": "Erros (ver rexistro): {names}",
+  "Local save": "Partida local",
+  "New backups created: {count}": "Copias novas creadas: {count}",
+  "Rollback failed. See the log for details.": "Non se puido reverter. Consulta o rexistro para máis detalles.",
+  "Skip this game for now (decide later)": "Omitir este xogo polo momento (decidir máis tarde)",
+  "Synchronized/verified saves: {count}": "Partidas sincronizadas/verificadas: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Copias de conflito de Syncthing (ignoradas; conserve a versión correcta e elimine o resto): {names}",
+  "Executables found in '{folder}':": "Executables atopados en '{folder}':"
 }

@@ -1,12 +1,13 @@
 """Architecture matching, launch conditions, and filesystem path resolution."""
 
+from functools import lru_cache
 import os
 from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 
 def is_64bit_system() -> bool:
@@ -14,16 +15,29 @@ def is_64bit_system() -> bool:
     return sys.maxsize > 2**32
 
 
+VULKAN_ICD_DIR = "/usr/share/vulkan/icd.d"
+
+
+@lru_cache(maxsize=1)
 def supports_vulkan() -> bool:
-    """Verifies Vulkan graphics API support on the local system."""
+    """Verifies Vulkan graphics API support on the local system.
+
+    Runs ``vulkaninfo`` (a full device enumeration), so the answer is cached for the process.
+    ``vulkaninfo`` comes with the optional vulkan-tools package; without it, installed
+    Vulkan drivers (ICD files) count as support.
+    """
     try:
         return (
             subprocess.run(["vulkaninfo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False).returncode == 0
         )
     except FileNotFoundError:
-        return False
+        try:
+            return bool(os.listdir(VULKAN_ICD_DIR))
+        except OSError:
+            return False
 
 
+@lru_cache(maxsize=1)
 def is_steamos() -> bool:
     """Detects whether host environment is SteamOS or Steam Deck."""
     indicators = ("/usr/share/steamos", "/etc/steamos-release", str(Path.home() / "deck"), "/home/deck")
@@ -85,24 +99,41 @@ def select_best_path(relative_path: str, base_path: str) -> Optional[str]:
     """Selects the best available executable candidate matching host architecture and Vulkan."""
     dir_cache: Dict[str, List[str]] = {}
     is_64bit = is_64bit_system()
-    supports_vk = supports_vulkan() or is_steamos()
 
-    valid = []
+    # (candidate relative to base_path, resolved full path): only the relative part tells the
+    # builds apart; a folder above them named e.g. "vkQuake" or "Win64 Games" holds for all.
+    valid: List[Tuple[str, str]] = []
     for candidate in generate_alternative_paths(relative_path):
         resolved = path_exists_case_insensitive(os.path.join(base_path, candidate), dir_cache)
         if resolved and os.path.isfile(resolved):
-            valid.append(resolved)
+            valid.append((candidate.lower(), resolved))
 
     if not valid:
         return None
+    if len(valid) == 1:
+        return valid[0][1]
+    # Only ask the system about Vulkan when a Vulkan variant is among the candidates.
+    supports_vk = any("vk" in name for name, _ in valid) and (supports_vulkan() or is_steamos())
 
-    def score(p: str) -> int:
-        pl = p.lower()
-        matched = ("x64" in pl or "win64" in pl) if is_64bit else ("x86" in pl or "win32" in pl)
-        vk = "vk" in pl and supports_vk
+    def score(item: Tuple[str, str]) -> int:
+        name = item[0]
+        matched = ("x64" in name or "win64" in name) if is_64bit else ("x86" in name or "win32" in name)
+        vk = "vk" in name and supports_vk
         return 3 if (vk and matched) else 2 if matched else 1 if vk else 0
 
-    return max(valid, key=score)
+    return max(valid, key=score)[1]
+
+
+def _is_mac_only(conditions: Any) -> bool:
+    """True when a launch path is only for macOS (``X.app/Contents/MacOS/X``)."""
+    oses = {
+        str(when.get("os", "")).lower()
+        for cond in conditions or []
+        if isinstance(cond, dict)
+        for when in cond.get("when", []) or []
+        if isinstance(when, dict) and when.get("os")
+    }
+    return oses == {"mac"}
 
 
 def sort_launch_paths(launch_paths: Dict[str, Any]) -> List[str]:
@@ -112,7 +143,7 @@ def sort_launch_paths(launch_paths: Dict[str, Any]) -> List[str]:
     prioritized = []
 
     for path, conditions in launch_paths.items():
-        if current_os in ("windows", "linux") and path.endswith(".app"):
+        if current_os in ("windows", "linux") and (path.endswith(".app") or _is_mac_only(conditions)):
             continue
 
         priority = 2

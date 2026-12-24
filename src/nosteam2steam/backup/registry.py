@@ -3,7 +3,7 @@
 import logging
 from pathlib import Path
 import re
-from typing import Optional
+from typing import List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -72,9 +72,30 @@ def export_proton_registry_section(pfx_path: Path, registry_key: str) -> Optiona
     return None
 
 
+def _split_sections(text: str) -> Tuple[List[str], List[Tuple[str, List[str]]]]:
+    """Splits a Wine .reg file into its preamble and ``(key, lines)`` sections."""
+    preamble: List[str] = []
+    sections: List[Tuple[str, List[str]]] = []
+    current: Optional[List[str]] = None
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith("[") and "]" in stripped:
+            key = stripped[1 : stripped.index("]")].lower()
+            current = [line]
+            sections.append((key, current))
+        elif current is None:
+            preamble.append(line)
+        else:
+            current.append(line)
+    return preamble, sections
+
+
 def merge_proton_registry_section(pfx_path: Path, reg_content: str, hive: str = "user") -> bool:
     """
-    Appends or merges an exported registry block into user.reg or system.reg of a Proton prefix.
+    Merges an exported registry block into user.reg or system.reg of a Proton prefix.
+
+    Sections present in ``reg_content`` replace the sections with the same key, so
+    repeated restores do not accumulate duplicate blocks. The file is written atomically.
     """
     if not reg_content or not reg_content.strip():
         return True
@@ -86,21 +107,38 @@ def merge_proton_registry_section(pfx_path: Path, reg_content: str, hive: str = 
         logger.warning(f"Prefix directory does not exist: {pfx_path}")
         return False
 
-    try:
-        # Strip header if appending
-        body_lines = [
-            line for line in reg_content.splitlines(keepends=True)
-            if not line.startswith("WINE REGISTRY") and not line.startswith(";;")
-        ]
-        to_append = "".join(body_lines).strip()
-        if not to_append:
-            return True
+    _new_preamble, new_sections = _split_sections(reg_content)
+    if not new_sections:
+        return True
 
-        with open(reg_file, "a", encoding="utf-8") as f:
-            f.write(f"\n\n;; Restored by NoSteam2Steam\n{to_append}\n")
-        logger.info(f"Registry data successfully restored into {reg_file}")
+    try:
+        from nosteam2steam.atomic import atomic_write
+
+        existing = reg_file.read_text(encoding="utf-8", errors="replace") if reg_file.exists() else ""
+        preamble, sections = _split_sections(existing)
+        if not preamble and not sections:
+            preamble = ["WINE REGISTRY Version 2\n", "\n"]
+
+        replacements = {key: lines for key, lines in new_sections}
+        merged: List[str] = list(preamble)
+        for key, lines in sections:
+            if key in replacements:
+                continue
+            merged.extend(lines)
+        if merged and not merged[-1].endswith("\n"):
+            merged.append("\n")
+        for _key, lines in new_sections:
+            block = "".join(lines)
+            if not block.endswith("\n"):
+                block += "\n"
+            if not block.endswith("\n\n"):
+                block += "\n"
+            merged.append(block)
+
+        with atomic_write(reg_file, mode="w", encoding="utf-8") as f:
+            f.write("".join(merged))
+        logger.info(f"Registry data restored into {reg_file} ({len(new_sections)} section(s))")
         return True
     except Exception as e:
         logger.error(f"Error writing to registry file {reg_file}: {e}")
         return False
-

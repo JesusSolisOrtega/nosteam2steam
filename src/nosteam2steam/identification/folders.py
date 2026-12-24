@@ -9,7 +9,6 @@ from typing import List, Set, Union
 
 from nosteam2steam.config import (
     DEFAULT_SYNC_FOLDER,
-    GOG_PATHS,
     HEROIC_PATHS,
     LUTRIS_CONFIG_PATHS,
     SYNC_FOLDERS_FILE,
@@ -92,24 +91,11 @@ def _detect_lutris_folders() -> Set[str]:
     return detected
 
 
-def _detect_bottles_folders() -> Set[str]:
-    """Discovers Bottles environment paths (Native & Flatpak)."""
-    detected: Set[str] = set()
-    bottles_paths = [
-        Path.home() / ".var/app/com.usebottles.bottles/data/bottles/bottles",
-        Path.home() / ".local/share/bottles/bottles",
-    ]
-    for bp in bottles_paths:
-        if bp.exists():
-            detected.add(str(bp))
-    return detected
-
-
 def _detect_steam_library_folders() -> Set[str]:
     """Discovers non-Steam 'Games' folders adjacent to Steam library roots."""
     detected: Set[str] = set()
     try:
-        from nosteam2steam.config import get_steam_library_folders
+        from nosteam2steam.steam.environment import get_steam_library_folders
 
         for lib in get_steam_library_folders():
             lib_games = lib / "Games"
@@ -120,77 +106,70 @@ def _detect_steam_library_folders() -> Set[str]:
     return detected
 
 
+# Names of the folders that hold games on a removable or mounted drive.
+_GAMES_FOLDER_NAMES = frozenset({"games", "juegos"})
+
+
+def _games_folders_in(path: str) -> Set[str]:
+    """The ``Games`` folders (any case, or ``Juegos``) directly inside ``path``."""
+    found: Set[str] = set()
+    games = os.path.join(path, "Games")
+    if os.path.isdir(games):
+        found.add(games)
+    try:
+        entries = os.listdir(path)
+    except OSError:
+        return found
+    for entry in entries:
+        entry_path = os.path.join(path, entry)
+        if entry.lower() in _GAMES_FOLDER_NAMES and os.path.isdir(entry_path):
+            found.add(entry_path)
+    return found
+
+
 def _scan_single_mount_base(base: str) -> Set[str]:
-    """Scans a mount directory (e.g. /run/media, /media, /mnt) for games or storage folders."""
+    """Finds games folders on the drives mounted under ``base`` (/run/media, /media, /mnt).
+
+    Drives are mounted as ``<base>/<drive>`` or ``<base>/<user>/<drive>``; only a drive
+    named ``Games`` or a ``Games`` folder on it is a sync folder. A drive without one was
+    added whole: every folder on it, ``steamapps`` included, was taken for a game.
+    """
     detected: Set[str] = set()
-    if not os.path.exists(base):
+    try:
+        tops = [os.path.join(base, entry) for entry in os.listdir(base)]
+    except OSError:
         return detected
 
-    try:
-        for top_entry in os.listdir(base):
-            top_path = os.path.join(base, top_entry)
-            if not os.path.isdir(top_path):
+    for top in tops:
+        if not os.path.isdir(top):
+            continue
+        if os.path.basename(top).lower() in _GAMES_FOLDER_NAMES:
+            detected.add(top)
+            continue
+        detected.update(_games_folders_in(top))
+        try:
+            drives = [os.path.join(top, entry) for entry in os.listdir(top)]
+        except OSError:
+            continue
+        for drive in drives:
+            if not os.path.isdir(drive):
                 continue
-
-            try:
-                sub_entries = [
-                    os.path.join(top_path, s)
-                    for s in os.listdir(top_path)
-                    if os.path.isdir(os.path.join(top_path, s))
-                ]
-            except (OSError, PermissionError):
-                sub_entries = []
-
-            if sub_entries:
-                for drive in sub_entries:
-                    games_candidate = os.path.join(drive, "Games")
-                    detected.add(games_candidate if os.path.isdir(games_candidate) else drive)
+            if os.path.basename(drive).lower() in _GAMES_FOLDER_NAMES:
+                detected.add(drive)
             else:
-                games_candidate = os.path.join(top_path, "Games")
-                if os.path.isdir(games_candidate):
-                    detected.add(games_candidate)
-                elif top_entry.lower() in ("games", "juegos", "storage", "steamlibrary"):
-                    detected.add(top_path)
-    except (OSError, PermissionError):
-        pass
-
+                detected.update(_games_folders_in(drive))
     return detected
 
 
 def _detect_removable_media_folders() -> Set[str]:
-    """Discovers removable SD cards and mounted storage partitions across distros."""
+    """Discovers games folders on SD cards and mounted drives across distros."""
     detected: Set[str] = set()
 
-    # Steam Deck direct microSD mount point
-    if os.path.exists("/run/media/mmcblk0p1"):
-        mmc_games = "/run/media/mmcblk0p1/Games"
-        detected.add(mmc_games if os.path.isdir(mmc_games) else "/run/media/mmcblk0p1")
+    # Steam Deck microSD card as mounted by older SteamOS versions
+    detected.update(_games_folders_in("/run/media/mmcblk0p1"))
 
     for base in ("/run/media", "/media", "/mnt"):
         detected.update(_scan_single_mount_base(base))
-
-    return detected
-
-
-def _detect_gog_windows_folders() -> Set[str]:
-    """Discovers GOG Galaxy library paths on Windows environments."""
-    detected: Set[str] = set()
-    if os.name != "nt":
-        return detected
-
-    for path in GOG_PATHS:
-        if not os.path.exists(path):
-            continue
-        if path.endswith(".json"):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-                    if "libraryPath" in cfg:
-                        detected.add(cfg["libraryPath"])
-            except Exception:
-                continue
-        else:
-            detected.add(os.path.join(Path.home(), "GOG Games"))
 
     return detected
 
@@ -201,13 +180,13 @@ def get_default_sync_folders() -> List[str]:
     package managers (Flatpak, Snap, Native), third-party launchers, and mount points.
     """
     folders: Set[str] = {DEFAULT_SYNC_FOLDER}
+    # Bottles is not one: its games live inside each bottle's drive_c, which the scanner
+    # skips, and they run with the bottle's runner, not with Proton.
     detectors = (
         _detect_heroic_folders,
         _detect_lutris_folders,
-        _detect_bottles_folders,
         _detect_steam_library_folders,
         _detect_removable_media_folders,
-        _detect_gog_windows_folders,
     )
 
     for detector in detectors:
@@ -217,18 +196,6 @@ def get_default_sync_folders() -> List[str]:
             logger.debug(f"Detector {detector.__name__} failed: {e}")
 
     return list(folders)
-
-
-def save_sync_folders(folders: List[str], file_path: Union[Path, str] = SYNC_FOLDERS_FILE) -> None:
-    """Persists chosen sync folders to disk."""
-    try:
-        from nosteam2steam.atomic import atomic_write
-
-        with atomic_write(Path(file_path), mode="w", encoding="utf-8") as f:
-            for folder in folders:
-                f.write(f"{folder}\n")
-    except Exception as e:
-        logger.error(f"Error saving sync folders: {e}")
 
 
 def load_sync_folders(file_path: Union[Path, str] = SYNC_FOLDERS_FILE) -> List[str]:
@@ -274,6 +241,5 @@ def get_sync_folders() -> List[str]:
 __all__ = [
     "get_default_sync_folders",
     "get_sync_folders",
-    "save_sync_folders",
     "load_sync_folders",
 ]

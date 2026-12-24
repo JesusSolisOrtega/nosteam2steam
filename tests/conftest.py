@@ -1,18 +1,11 @@
 """Common test fixtures and mocks for the test suite."""
 
 import subprocess
-import sys
 from unittest.mock import MagicMock, patch
+
 import pytest
 
-# Gracefully provide a mock for py7zr if it is not installed in the test environment
-if "py7zr" not in sys.modules:
-    try:
-        import py7zr  # noqa: F401
-    except ImportError:
-        mock_py7zr = MagicMock()
-        mock_py7zr.SevenZipFile = MagicMock()
-        sys.modules["py7zr"] = mock_py7zr
+import tests  # noqa: F401  (isolates HOME/XDG before the package is imported)
 
 
 @pytest.fixture(autouse=True)
@@ -55,3 +48,29 @@ def enforce_english_locale_in_tests():
     i18n.set_language("en", persist=False)
     yield
     i18n._current_language = orig_lang
+
+
+@pytest.fixture(autouse=True)
+def reset_ui_backend():
+    """Each test starts with the headless dialog backend unless it selects another one."""
+    from nosteam2steam import ui
+
+    ui.set_backend(None)
+    yield
+    ui.set_backend(None)
+
+
+@pytest.fixture(autouse=True)
+def block_network(monkeypatch):
+    """Tests never reach the Internet: outgoing TCP/UDP connections fail immediately."""
+    import socket
+
+    real_connect = socket.socket.connect
+
+    def guarded_connect(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6):
+            raise OSError("Network access is disabled during tests")
+        return real_connect(self, address)
+
+    monkeypatch.setattr(socket.socket, "connect", guarded_connect)
+    yield

@@ -7,6 +7,7 @@ import time
 from typing import Any, Dict, Optional, Union
 import uuid
 import xml.etree.ElementTree as ET
+
 import py7zr
 
 logger = logging.getLogger(__name__)
@@ -104,8 +105,9 @@ def load_metadata_from_7z(file_path_7z: Union[Path, str]) -> Optional[Dict[str, 
                 root = tree.getroot()
 
                 game_name = root.findtext(".//GameData/Name")
+                # An empty <Path /> is valid in GBM: the save lives in the executable's folder.
                 original_path = root.findtext(".//GameData/Path")
-                if not game_name or not original_path:
+                if not game_name or original_path is None:
                     logger.info("Error: Metadata file does not contain required information.")
                     return None
 
@@ -119,6 +121,20 @@ def load_metadata_from_7z(file_path_7z: Union[Path, str]) -> Optional[Dict[str, 
                     "ExcludeList": root.findtext(".//GameData/ExcludeList") or "",
                     "os_code": root.findtext(".//GameData/OS") or "",
                 }
+                # GameData holds what GBM uses; the exact path this tool resolves, when it
+                # differs, is kept beside it.
+                from nosteam2steam.backup.gbm_compat import source_fields
+
+                source = source_fields(root)
+                if source is not None:
+                    metadata.update(
+                        {
+                            "original_path": source["Path"],
+                            "folder_save": source["FolderSave"] or "true",
+                            "FileType": source["FileType"],
+                            "ExcludeList": source["ExcludeList"],
+                        }
+                    )
                 return metadata
     except Exception as e:
         logger.info(f"Error reading metadata file: {e}")

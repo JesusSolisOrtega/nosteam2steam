@@ -6,17 +6,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from nosteam2steam.config import (
-    get_all_compatdata_dirs,
-    get_steam_library_folders,
-    get_steam_root,
-)
 from nosteam2steam.backup.path_converter import (
     PathConverter,
     transform_path_from_windows_to_proton,
 )
 from nosteam2steam.identification.folders import get_default_sync_folders
 from nosteam2steam.services import get_syncthing_service_name
+from nosteam2steam.steam.environment import get_all_compatdata_dirs, get_steam_library_folders, get_steam_root
 
 
 class TestLinuxDistrosCompatibility(unittest.TestCase):
@@ -96,7 +92,7 @@ class TestLinuxDistrosCompatibility(unittest.TestCase):
             save_folder.mkdir(parents=True)
             (save_folder / "save.dat").write_text("savedata")
 
-            with patch("nosteam2steam.config.get_all_compatdata_dirs", return_value=[secondary_compat]):
+            with patch("nosteam2steam.backup.path_converter.get_all_compatdata_dirs", return_value=[secondary_compat]):
                 resolved_prefix = PathConverter.get_proton_path("123456")
                 self.assertEqual(resolved_prefix, prefix_drive_c)
 
@@ -166,6 +162,39 @@ class TestLinuxDistrosCompatibility(unittest.TestCase):
                 folders = get_default_sync_folders()
                 found = any("USB_GAMES/Games" in f for f in folders) or any("External/Games" in f for f in folders)
                 self.assertTrue(found)
+
+    def test_mounted_drives_are_sync_folders_only_through_their_games_folder(self):
+        from nosteam2steam.identification.folders import _scan_single_mount_base
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            # A Steam library on an SD card, with no Games folder: the whole card was added
+            # and its "steamapps" folder taken for a game.
+            (base / "deck" / "SDCARD" / "steamapps" / "common" / "Hades").mkdir(parents=True)
+            (base / "deck" / "SDCARD" / "Music").mkdir()
+            (base / "deck" / "USB" / "Games").mkdir(parents=True)
+            (base / "deck" / "GAMES").mkdir()  # a drive labelled "Games"
+            (base / "data" / "games").mkdir(parents=True)  # /mnt/data/games
+            (base / "data" / "Documents").mkdir()
+            (base / "Juegos").mkdir()
+
+            found = {os.path.relpath(p, tmp_dir) for p in _scan_single_mount_base(tmp_dir)}
+            self.assertEqual(found, {"deck/USB/Games", "deck/GAMES", "data/games", "Juegos"})
+
+    def test_steam_library_folders_are_not_scanned_as_games(self):
+        from nosteam2steam.identification.scanner import explore_directory_tree
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            (Path(tmp_dir) / "steamapps" / "common" / "Hades").mkdir(parents=True)
+            (Path(tmp_dir) / "steamapps" / "common" / "Hades" / "Hades.exe").touch()
+            self.assertEqual(explore_directory_tree(tmp_dir), [])
+
+    def test_bottles_is_not_a_default_sync_folder(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            bottles = Path(tmp_dir) / ".var/app/com.usebottles.bottles/data/bottles/bottles"
+            (bottles / "Gaming" / "drive_c").mkdir(parents=True)
+            with patch("pathlib.Path.home", return_value=Path(tmp_dir)):
+                self.assertNotIn(str(bottles), get_default_sync_folders())
 
     def test_syncthing_service_detection(self):
         """Verify standard Linux syncthing.service vs SteamOS syncthingy.service detection."""

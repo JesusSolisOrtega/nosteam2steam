@@ -68,6 +68,9 @@
   "Enter or confirm the title for this game:\n(Executable: {exe})": "Bu oyun için başlığı girin veya onaylayın:\n(Çalıştırılabilir: {exe})",
   "Select Matching Game": "Eşleşen Oyunu Seçin",
   "Multiple matching titles were found. Select the correct entry:": "Birden fazla eşleşen oyun bulundu. Doğru girişi seçin:",
+  "Search with another title...": "Başka bir adla ara...",
+  "Register as '{game}' without catalog data": "Katalog verisi olmadan '{game}' olarak kaydet",
+  "No matching titles were found for '{game}'.": "'{game}' için eşleşen oyun bulunamadı.",
   "Game Registered": "Oyun Kaydedildi",
   "{game} has been successfully registered in NoSteam2Steam.": "'{game}' başarıyla NoSteam2Steam'e kaydedildi.",
   "Add to Steam": "Steam'e Ekle",
@@ -232,5 +235,15 @@
   "Storage Management": "Depolama Yönetimi",
   "Select a storage maintenance task:": "Bir depolama bakım görevi seçin:",
   "Settings and System Tools": "Ayarlar ve Sistem Araçları",
-  "Select a configuration or maintenance option:": "Bir yapılandırma veya bakım seçeneği seçin:"
+  "Select a configuration or maintenance option:": "Bir yapılandırma veya bakım seçeneği seçin:",
+  "Backup": "Yedek",
+  "Conflicts left for later: {names}": "Bekleyen çakışmalar: {names}",
+  "Errors (see log): {names}": "Hatalar (günlüğe bakın): {names}",
+  "Local save": "Yerel kayıt",
+  "New backups created: {count}": "Oluşturulan yeni yedekler: {count}",
+  "Rollback failed. See the log for details.": "Geri alma başarısız. Ayrıntılar için günlüğe bakın.",
+  "Skip this game for now (decide later)": "Bu oyunu şimdilik atla (daha sonra karar ver)",
+  "Synchronized/verified saves: {count}": "Eşitlenen/doğrulanan kayıtlar: {count}",
+  "Syncthing conflict copies (ignored; keep the right version and delete the rest): {names}": "Syncthing çakışma kopyaları (yok sayıldı; doğru sürümü saklayın ve diğerlerini silin): {names}",
+  "Executables found in '{folder}':": "'{folder}' içinde bulunan yürütülebilir dosyalar:"
 }

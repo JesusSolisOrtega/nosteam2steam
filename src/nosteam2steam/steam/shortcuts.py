@@ -1,45 +1,49 @@
 """Steam library integration and shortcut management."""
 
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
-import sys
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
-from nosteam2steam import ui
+from nosteam2steam import ui, user_state
 from nosteam2steam.i18n import _
-from nosteam2steam.steam.environment import ensure_steam_closed
-from nosteam2steam.steam.vdf_binary import (
-    load_shortcuts,
-    save_shortcuts,
-    get_valid_shortcuts,
-    reindex_shortcuts_alphabetically,
+from nosteam2steam.steam.compat import get_proton_version, set_proton_compat_tools
+from nosteam2steam.steam.environment import (
+    SHORTCUTS_FILE,
+    STEAM_USERDATA_DIR,
+    get_current_user,
+    is_steam_running,
+    is_steamdeck_gamemode,
+    shutdown_steam,
 )
-from nosteam2steam.steam.grid import save_grid_images
-from nosteam2steam.steam.compat import set_proton_compat_tools
-from nosteam2steam import user_state
+from nosteam2steam.steam.grid import existing_artwork, miss_cache, save_grid_images
 from nosteam2steam.steam.ids import (
     generate_app_id,
     generate_short_app_id,
     generate_shortcut_id,
 )
-from nosteam2steam.steam.environment import (
-    SHORTCUTS_FILE,
-    STEAM_USERDATA_DIR,
-    get_current_user,
-    get_proton_version,
+from nosteam2steam.steam.vdf_binary import (
+    get_valid_shortcuts,
+    load_shortcuts,
+    reindex_shortcuts_alphabetically,
+    save_shortcuts,
 )
+
+if TYPE_CHECKING:
+    from nosteam2steam.user_state import UserStateDatabase
 
 logger = logging.getLogger(__name__)
 
 
-def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db_or_path: Optional[Any] = None) -> None:
+def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db: Optional[UserStateDatabase] = None) -> None:
     try:
-        db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="shortcuts")
-        existing_mapping = db.get_steam_shortcuts()
+        database = user_state.user_db(db)
+        existing_mapping = database.get_steam_shortcuts()
         if steam_id_mapping:
             existing_mapping.update(steam_id_mapping)
-            db.save_steam_shortcuts(existing_mapping)
+            database.save_steam_shortcuts(existing_mapping)
             logger.info("Game-steam_id mapping updated in UserStateDatabase")
         else:
             logger.info("No new games found to update.")
@@ -47,9 +51,9 @@ def save_steam_id_mapping(steam_id_mapping: Dict[str, Any], db_or_path: Optional
         logger.error(f"Error saving game-steam_id mapping: {e}")
 
 
-def process_user_selected_games(db_or_path: Optional[Any] = None) -> None:
+def process_user_selected_games(db: Optional[UserStateDatabase] = None) -> None:
     try:
-        user_db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="games")
+        user_db = user_state.user_db(db)
         games_data = user_db.get_installed_games()
         needs_processing = any(
             game.get("user_selected", False) and ("files" not in game or not game["files"] or "gbm_config" not in game)
@@ -66,14 +70,16 @@ def process_user_selected_games(db_or_path: Optional[Any] = None) -> None:
         logger.error(f"Error processing user-selected games: {e}")
 
 
-def load_games(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def load_games(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     try:
-        user_db = user_state.resolve_user_state_db(db_or_path, legacy_json_type="games")
+        user_db = user_state.user_db(db)
         games = user_db.get_installed_games()
         for game in games.values():
             if "exe_path" in game:
                 game["exe_path"] = os.path.expanduser(game["exe_path"])
-        return {key: value for key, value in games.items() if os.path.exists(value.get("exe_path", ""))}
+        from nosteam2steam.identification.data_manager import is_launchable
+
+        return {key: value for key, value in games.items() if is_launchable(value)}
     except Exception as e:
         logger.error(f"Error loading games from user state: {e}")
         return {}
@@ -141,62 +147,6 @@ def create_shortcut_dict(
     }
 
 
-def add_entry(shortcuts: Dict[str, Any], input_tuple: Tuple) -> None:
-    entry_id = input_tuple[13][0]
-    shortcuts[entry_id] = {
-        "appid": int(input_tuple[0]),
-        "appname": input_tuple[1],
-        "Exe": input_tuple[2],
-        "StartDir": input_tuple[3],
-        "icon": input_tuple[4],
-        "ShortcutPath": input_tuple[5],
-        "LaunchOptions": input_tuple[6],
-        "IsHidden": int(input_tuple[7]),
-        "AllowDesktopConfig": int(input_tuple[8]),
-        "AllowOverlay": int(input_tuple[9]),
-        "OpenVR": int(input_tuple[10]),
-        "Devkit": int(input_tuple[11]),
-        "DevkitGameID": input_tuple[12],
-        "DevkitOverrideAppID": 0,
-        "LastPlayTime": 0,
-        "FlatpakAppID": "",
-        "tags": {},
-    }
-
-
-def input_preparation(args: Tuple, entry_index: Tuple[str, int]) -> Tuple:
-    var_appid = args[0]
-    var_app_name = args[1]
-    var_path = f'"{args[2]}"'
-    var_start_dir = f'"{args[3]}"'
-    var_icon_path = args[4]
-    var_shortcut_path = args[5]
-    var_launch_options = args[6]
-    var_is_hidden = args[7]
-    var_allow_desktop_config = args[8]
-    var_allow_overlay = args[9]
-    var_open_vr = args[10]
-    var_devkit = args[11]
-    var_devkit_game_id = args[12] if len(args) > 12 else ""
-
-    return (
-        var_appid,
-        var_app_name,
-        var_path,
-        var_start_dir,
-        var_icon_path,
-        var_shortcut_path,
-        var_launch_options,
-        var_is_hidden,
-        var_allow_desktop_config,
-        var_allow_overlay,
-        var_open_vr,
-        var_devkit,
-        var_devkit_game_id,
-        entry_index,
-    )
-
-
 def _register_new_shortcut_entry(
     shortcuts: Dict[str, Any],
     user_config_dir: str,
@@ -222,9 +172,18 @@ def _register_new_shortcut_entry(
     )
 
 
-def _fetch_artwork_task(args: Tuple[str, str, Dict[str, Any], str, str]) -> Tuple[str, Dict[str, str]]:
+def _fetch_artwork_task(args: Tuple[str, str, Dict[str, Any], str, str]) -> bool:
+    """Downloads missing artwork for one game; returns True when new files were written."""
     app_id_short, user_config_dir, game_data, app_id_long, exe_path = args
-    return app_id_short, save_grid_images(app_id_short, user_config_dir, game_data, app_id_long, exe_path)
+    before = existing_artwork(app_id_short, user_config_dir)
+    save_grid_images(app_id_short, user_config_dir, game_data, app_id_long, exe_path)
+    return bool(existing_artwork(app_id_short, user_config_dir) - before)
+
+
+def _artwork_miss_cache_path() -> str:
+    from nosteam2steam.config import SCRIPT_DIR
+
+    return os.path.join(str(SCRIPT_DIR), "artwork_misses.json")
 
 
 def _preload_all_game_artwork(
@@ -244,24 +203,48 @@ def _preload_all_game_artwork(
     ]
     updated = 0
     workers = min(8, os.cpu_count() or 4)
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for idx, (app_id, images) in enumerate(pool.map(_fetch_artwork_task, tasks), 1):
-            if images:
-                updated += 1
-            if progress_callback:
-                progress_callback(
-                    _("Configuring artwork ({current}/{total})", current=idx, total=len(valid_games))
-                )
+    miss_cache.load(_artwork_miss_cache_path())
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for idx, changed in enumerate(pool.map(_fetch_artwork_task, tasks), 1):
+                if changed:
+                    updated += 1
+                if progress_callback:
+                    progress_callback(
+                        _("Configuring artwork ({current}/{total})", current=idx, total=len(valid_games))
+                    )
+    finally:
+        miss_cache.save()
     return updated
 
 
+def _not_a_game_check(games: Dict[str, Any]) -> Callable[[str], bool]:
+    """Recognizes installer executables, except those of registered games.
+
+    A game the user added by hand keeps its shortcut whatever its executable is called.
+    """
+    from nosteam2steam.identification.heuristics import is_installer_executable
+
+    registered = {os.path.normcase(os.path.normpath(g.get("exe_path", ""))) for g in games.values() if g.get("exe_path")}
+    return lambda exe: is_installer_executable(exe) and os.path.normcase(os.path.normpath(exe)) not in registered
+
+
 def add_games_to_shortcuts(
-    games: Dict[str, Any], user_id: str, progress_callback: Optional[Callable[[str], None]] = None
+    games: Dict[str, Any],
+    user_id: str,
+    progress_callback: Optional[Callable[[str], None]] = None,
+    owned_appids: Optional[Set[int]] = None,
 ) -> Tuple[Dict[str, Any], int, int]:
+    """Adds games to the user's shortcuts.vdf.
+
+    ``owned_appids`` lists the short AppIDs created by NoSteam2Steam; only those shortcuts
+    may be pruned when their executable disappears. Shortcuts from the user or other tools
+    are never removed.
+    """
     user_config_dir = os.path.join(STEAM_USERDATA_DIR, user_id, "config")
     shortcuts_path = os.path.join(user_config_dir, SHORTCUTS_FILE)
 
-    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path)
+    valid_shortcuts, removed_count = get_valid_shortcuts(shortcuts_path, owned_appids, _not_a_game_check(games))
     shortcuts = reindex_shortcuts_alphabetically(valid_shortcuts)
 
     steam_id_mapping = {}
@@ -315,7 +298,10 @@ def add_games_to_shortcuts(
 
         save_shortcuts(shortcuts_path, shortcuts)
 
-        logger.info(f"Summary: {games_added} games added, {games_updated} games updated, {removed_count} games removed")
+        logger.info(
+            f"Summary: {games_added} shortcut(s) added, {removed_count} stale shortcut(s) removed, "
+            f"new artwork for {games_updated} game(s)"
+        )
     except Exception as e:
         logger.error(f"Error processing shortcuts.vdf file: {e}")
         return steam_id_mapping, games_added, 0
@@ -323,12 +309,55 @@ def add_games_to_shortcuts(
     return steam_id_mapping, games_added, games_updated
 
 
-def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def _load_owned_appids(db: Optional[UserStateDatabase] = None) -> Set[int]:
+    try:
+        return user_state.user_db(db).get_owned_shortcut_appids()
+    except Exception as e:
+        logger.warning(f"Could not load owned shortcut AppIDs; stale shortcuts will not be pruned: {e}")
+        return set()
+
+
+def ensure_steam_closed() -> bool:
+    """Offers to close Steam before shortcuts.vdf is modified.
+
+    Steam rewrites shortcuts.vdf from memory on exit, which can discard our changes. In
+    SteamOS Game Mode Steam is the session itself, so it is never closed. Headless runs
+    only log a warning. Always returns True (the caller proceeds either way).
+    """
+    if is_steamdeck_gamemode():
+        logger.info("Running in SteamOS Game Mode; skipping Steam shutdown to preserve session.")
+        return True
+    if not is_steam_running():
+        return True
+    if not ui.is_interactive():
+        logger.warning("Steam is running; it may overwrite shortcuts.vdf when it exits. Restart Steam afterwards.")
+        return True
+
+    should_close = ui.ask_question(
+        title=_("Steam is running"),
+        text=_(
+            "Steam is currently running in the background.\n\n"
+            "To ensure new games are saved properly to shortcuts.vdf, Steam should be closed.\n\n"
+            "Do you want to close Steam now?"
+        ),
+        ok_label=_("Close Steam"),
+        cancel_label=_("Continue anyway"),
+        width=400,
+    )
+    if should_close:
+        with ui.progress_dialog(title=_("Steam"), text=_("Closing Steam client gracefully...")):
+            shutdown_steam()
+    else:
+        logger.warning("User chose to keep Steam running while modifying shortcuts.")
+    return True
+
+
+def _add_games_to_steam(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     logger.info("Starting script...")
 
-    process_user_selected_games(db_or_path)
+    process_user_selected_games(db)
 
-    games = load_games(db_or_path)
+    games = load_games(db)
     logger.info(f"Loaded {len(games)} games for Steam shortcut integration.")
 
     selected_user = get_current_user()
@@ -341,12 +370,8 @@ def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
         )
         return {"added": 0, "updated": 0, "total": 0}
 
-    if selected_user == "all":
-        user_folders = [
-            f for f in os.listdir(STEAM_USERDATA_DIR) if os.path.isdir(os.path.join(STEAM_USERDATA_DIR, f)) and f != "0"
-        ]
-    else:
-        user_folders = [selected_user]
+    user_folders = [selected_user]
+    owned_appids = _load_owned_appids(db)
 
     steam_id_mapping = {}
     total_added = 0
@@ -356,24 +381,23 @@ def _add_games_to_steam(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
         for user_id in user_folders:
             logger.info(f"Processing user: {user_id}")
             user_steam_id_mapping, added, updated = add_games_to_shortcuts(
-                games, user_id, progress_callback=lambda msg: progress.update(msg)
+                games, user_id, progress_callback=lambda msg: progress.update(msg), owned_appids=owned_appids
             )
             steam_id_mapping.update(user_steam_id_mapping)
             total_added += added
             total_updated += updated
 
         progress.update(_("Saving shortcuts catalog..."))
-        save_steam_id_mapping(steam_id_mapping, db_or_path)
+        save_steam_id_mapping(steam_id_mapping, db)
 
     logger.info("Script finished successfully.")
     return {"added": total_added, "updated": total_updated, "total": len(games)}
 
 
-def main(db_or_path: Optional[Any] = None) -> Dict[str, Any]:
+def main(db: Optional[UserStateDatabase] = None) -> Dict[str, Any]:
     ensure_steam_closed()
-    return _add_games_to_steam(db_or_path)
+    return _add_games_to_steam(db)
 
 
 if __name__ == "__main__":
-    target = sys.argv[1] if len(sys.argv) > 1 else None
-    main(target)
+    main()

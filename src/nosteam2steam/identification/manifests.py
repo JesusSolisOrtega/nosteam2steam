@@ -1,18 +1,18 @@
 """Ludusavi and Game Backup Monitor manifest download and indexing subsystem."""
 
-import os
-import io
-import time
-import json
-import pickle
-import logging
-import requests
-import yaml
-from yaml import CSafeLoader as SafeLoader
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict, Any, Optional, List
+from email.utils import parsedate_to_datetime
+import json
+import logging
+import os
+import pickle
+import time
+from typing import Any, Dict, List, Optional
 
-from nosteam2steam.config import XML_FILE, YAML_FILE, XML_URL, YAML_URL, INDEX_DIR
+import requests
+
+from nosteam2steam.config import INDEX_DIR, XML_FILE, XML_URL, YAML_FILE, YAML_URL
+from nosteam2steam.identification.manifest_compiler import manifest_db_is_current
 from nosteam2steam.identification.manifest_db import (
     GenericLazyMapping,
     InstallDirMapping,
@@ -44,17 +44,31 @@ def _is_etag_matched(destination: str, remote_etag: str) -> bool:
     return remote_etag == local_etag
 
 
+def _parse_http_date(value: Optional[str]) -> Optional[float]:
+    """Timestamp of an HTTP date header, or None when missing or malformed.
+
+    The header used to be compared as text with ``time.ctime()`` of the local file, which
+    orders by weekday name: a newer remote file dated on a Friday looked older than a local
+    copy saved on a Monday. (The manifest servers currently send only an ETag.)
+    """
+    if not value:
+        return None
+    try:
+        return parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
 def _is_remote_unchanged(
     destination: str, remote_last_modified: Optional[str], remote_etag: Optional[str]
 ) -> bool:
     if not os.path.exists(destination):
         return False
 
-    if remote_last_modified:
-        local_last_modified = time.ctime(os.path.getmtime(destination))
-        if remote_last_modified <= local_last_modified:
-            logger.info(f"File {destination} has not changed (Last-Modified).")
-            return True
+    remote_mtime = _parse_http_date(remote_last_modified)
+    if remote_mtime is not None and remote_mtime <= os.path.getmtime(destination):
+        logger.info(f"File {destination} has not changed (Last-Modified).")
+        return True
 
     if remote_etag and _is_etag_matched(destination, remote_etag):
         logger.info(f"File {destination} has not changed (ETag).")
@@ -98,19 +112,6 @@ def download_file(url: str, destination: str, force: bool = False) -> bool:
         return False
 
 
-def load_yaml_file(file_path: str) -> Optional[Dict]:
-    try:
-        with open(file_path, "rb") as f:
-            data = f.read()
-            try:
-                return yaml.load(io.BytesIO(data), Loader=SafeLoader)
-            except Exception:
-                return yaml.safe_load(data.decode("utf-8"))
-    except Exception as e:
-        logger.error(f"Error loading YAML: {str(e)[:200]}")
-        return None
-
-
 def load_index_from_file(file_path: str) -> Optional[Dict]:
     if not os.path.exists(file_path):
         return None
@@ -122,7 +123,13 @@ def load_index_from_file(file_path: str) -> Optional[Dict]:
         return None
 
 
-def create_or_update_indexes() -> Dict[str, Any]:
+def create_or_update_indexes(load_repository: bool = True) -> Dict[str, Any]:
+    """Downloads changed manifests and rebuilds the SQLite index when needed.
+
+    ``load_repository=False`` only refreshes the files on disk; it is used by
+    :class:`ManifestRepository` itself, which must not construct a new repository
+    while loading (that recursed forever when the manifests could not be downloaded).
+    """
     index_dir = INDEX_DIR
     os.makedirs(index_dir, exist_ok=True)
     sqlite_path = os.path.join(index_dir, "manifest.sqlite3")
@@ -133,7 +140,7 @@ def create_or_update_indexes() -> Dict[str, Any]:
         xml_changed = xml_future.result()
         yaml_changed = yaml_future.result()
 
-    needs_sqlite = xml_changed or yaml_changed or not os.path.exists(sqlite_path)
+    needs_sqlite = xml_changed or yaml_changed or not manifest_db_is_current(sqlite_path)
     if needs_sqlite and os.path.exists(YAML_FILE):
         try:
             build_manifest_database(sqlite_path, YAML_FILE, XML_FILE)
@@ -141,6 +148,8 @@ def create_or_update_indexes() -> Dict[str, Any]:
             logger.error(f"Error compiling SQLite manifest database: {e}")
 
     logger.info("Manifest indexes verified and ready.")
+    if not load_repository:
+        return {}
     repo = get_manifest_repository(index_dir=index_dir, force_reload=True)
     return {
         "xml": repo.xml_index,
@@ -276,6 +285,12 @@ class ManifestRepository:
 
         sqlite_path = os.path.join(self.index_dir, "manifest.sqlite3")
         if os.path.exists(sqlite_path):
+            if not manifest_db_is_current(sqlite_path) and os.path.exists(YAML_FILE):
+                logger.info("Manifest database was built by an older version; rebuilding it.")
+                try:
+                    build_manifest_database(sqlite_path, YAML_FILE, XML_FILE)
+                except Exception as e:
+                    logger.error(f"Error compiling SQLite manifest database: {e}")
             self._init_sqlite(sqlite_path)
             return
 
@@ -290,7 +305,7 @@ class ManifestRepository:
 
         if first_attempt:
             logger.info("Generating manifest indexes...")
-            create_or_update_indexes()
+            create_or_update_indexes(load_repository=False)
             return self._load(first_attempt=False)
 
         logger.error("Could not load manifest indexes.")
@@ -351,10 +366,14 @@ class ManifestRepository:
     def get_fuzzy_matches_by_tokens(self, tokens: List[str], limit: int = 100) -> List[Dict[str, Any]]:
         if self.sqlite_db is not None:
             return self.sqlite_db.get_fuzzy_matches_by_tokens(tokens, limit=limit)
-        results = []
-        for t in tokens:
-            results.extend(self.by_name_fuzzy.get(t.lower(), []))
-        return results
+        hits: Dict[int, int] = {}
+        entries: Dict[int, Dict[str, Any]] = {}
+        for t in {t.lower() for t in tokens if t}:
+            for entry in self.by_name_fuzzy.get(t, []):
+                hits[id(entry)] = hits.get(id(entry), 0) + 1
+                entries[id(entry)] = entry
+        ranked = sorted(entries, key=lambda k: -hits[k])
+        return [entries[k] for k in ranked[:limit]]
 
     @property
     def _views(self) -> Dict[str, Any]:

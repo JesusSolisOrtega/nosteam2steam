@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from nosteam2steam.identification.heuristics import clean_executable_name as clean_from_heuristics
 from nosteam2steam.identification.lutris import format_lutris_game_data
@@ -100,31 +100,223 @@ class TestManualAdder(unittest.TestCase):
             mock_ui.select_path.return_value = exe_path
             mock_ui.show_entry.return_value = "SubFolder"
             mock_search.return_value = []
+            # No match: the title is registered without catalog data.
+            mock_ui.show_menu.return_value = "register"
             mock_ui.ask_question.return_value = False
 
             mock_repo = MagicMock()
             mock_repo.get_by_name.return_value = {"files": {"saves": ["AppData/save.dat"]}}
             mock_repo_cls.return_value = mock_repo
 
-            with patch("nosteam2steam.identification.manual_adder.DEFAULT_GAMES_INFO_PATH", f"{tmp_dir}/games.json"):
-                success = manual_add_game()
-                self.assertTrue(success)
+            from nosteam2steam.user_state import UserStateDatabase
 
-                from nosteam2steam.identification.data_manager import GameDataManager
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                success = manual_add_game(db)
+            self.assertTrue(success)
 
-                dm = GameDataManager(f"{tmp_dir}/games.json")
-                data = dm.get_current_data()
-                self.assertIn("SubFolder", data)
-                self.assertTrue(data["SubFolder"]["user_selected"])
-                self.assertEqual(data["SubFolder"]["files"], {"saves": ["AppData/save.dat"]})
+            data = db.get_installed_games()
+            self.assertIn("SubFolder", data)
+            self.assertTrue(data["SubFolder"]["user_selected"])
+            self.assertEqual(data["SubFolder"]["files"], {"saves": ["AppData/save.dat"]})
+
+    def _add_by_hand(self, db, sync_dir, exe_path, title):
+        with patch("nosteam2steam.identification.manual_adder.ui") as mock_ui, patch(
+            "nosteam2steam.identification.manual_adder.search_lutris_games", return_value=[]
+        ), patch("nosteam2steam.identification.manual_adder.ManifestRepository") as mock_repo_cls, patch(
+            "nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[str(sync_dir)]
+        ):
+            mock_ui.select_path.return_value = str(exe_path)
+            mock_ui.show_entry.return_value = title
+            mock_ui.show_menu.return_value = "register"
+            mock_ui.ask_question.return_value = False
+            mock_repo_cls.return_value.get_by_name.return_value = None
+            mock_repo_cls.return_value.get_by_exe.return_value = None
+            self.assertTrue(manual_add_game(db))
+
+    def test_manual_games_are_stored_under_their_install_folder(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            exes = {}
+            for game in ("AlphaGame", "BetaGame"):
+                binaries = sync_dir / game / game / "Binaries" / "Win64"
+                binaries.mkdir(parents=True)
+                exes[game] = binaries / f"{game}-Win64-Shipping.exe"
+                exes[game].touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            self._add_by_hand(db, sync_dir, exes["AlphaGame"], "Alpha Game")
+            self._add_by_hand(db, sync_dir, exes["BetaGame"], "Beta Game")
+
+            # Both were stored as "Win64", the second replacing the first.
+            data = db.get_installed_games()
+            self.assertEqual(data["AlphaGame"]["exe_path"], str(exes["AlphaGame"]))
+            self.assertEqual(data["BetaGame"]["exe_path"], str(exes["BetaGame"]))
+            self.assertNotIn("Win64", data)
+
+    def test_game_folder_key_outside_the_sync_folders_skips_binaries_folders(self):
+        from nosteam2steam.identification.manual_adder import game_folder_key
+
+        self.assertEqual(game_folder_key("/mnt/disk/Witcher3/bin/x64/witcher3.exe", ["/home/u/Games"]), "Witcher3")
+        self.assertEqual(game_folder_key("/mnt/disk/Hades/Hades.exe", []), "Hades")
+        # The innermost sync folder decides.
+        self.assertEqual(
+            game_folder_key("/home/u/Games/Heroic/Hades/x64/Hades.exe", ["/home/u/Games", "/home/u/Games/Heroic"]),
+            "Hades",
+        )
+
+    def test_two_games_added_by_hand_from_one_folder_are_both_kept(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            collection = sync_dir / "Collection"
+            collection.mkdir(parents=True)
+            first, second, fixed = (collection / f"{n}.exe" for n in ("first", "second", "second_x64"))
+            for exe in (first, second, fixed):
+                exe.touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            self._add_by_hand(db, sync_dir, first, "First Game")
+            self._add_by_hand(db, sync_dir, second, "Second Game")
+            # Adding the same game again with another executable corrects it.
+            self._add_by_hand(db, sync_dir, fixed, "Second Game")
+
+            data = db.get_installed_games()
+            self.assertEqual(data["Collection"]["exe_path"], str(first))
+            self.assertEqual(data["Collection"]["name"], "First Game")
+            self.assertEqual(data["Collection (Second Game)"]["exe_path"], str(fixed))
+            self.assertEqual(len(data), 2)
+
+    def test_title_search_variants_split_digits_and_drop_sequel_numbers(self):
+        from nosteam2steam.identification.manual_adder import title_search_variants
+
+        self.assertEqual(
+            title_search_variants("Witcher3", "/g/Witcher3/bin/x64/witcher3.exe"), ["Witcher3", "Witcher 3", "Witcher"]
+        )
+        self.assertEqual(
+            title_search_variants("Final Fantasy VII", "/g/FF7/FF7_Launcher.exe"),
+            ["Final Fantasy VII", "FF7", "FF 7", "Final Fantasy"],
+        )
+        # The detected title is searched too; capitals that are not a numeral stay.
+        self.assertEqual(title_search_variants("MAX", "/g/MAX/max.exe", "M.A.X."), ["MAX", "M.A.X."])
+        self.assertEqual(title_search_variants("Ys", "/g/Ys/ys.exe"), ["Ys"])
+
+    def test_results_with_the_detected_store_id_or_the_closest_title_come_first(self):
+        from nosteam2steam.identification.manual_adder import rank_lutris_results
+
+        # Lutris finds nothing for "Darksiders 3": these come from searching "Darksiders".
+        results = [
+            {"name": "Darksiders", "slug": "darksiders"},
+            {"name": "Darksiders 4", "slug": "darksiders-4"},
+            {"name": "Darksiders Genesis", "slug": "darksiders-genesis"},
+            {"name": "Darksiders III", "slug": "darksiders-iii"},
+            {"name": "Darksiders III", "slug": "darksiders-iii"},  # found by two queries
+        ]
+        ranked = rank_lutris_results(results, ["Darksiders 3", "", "Darksiders3"])
+        self.assertEqual(
+            [r["slug"] for r in ranked], ["darksiders-iii", "darksiders", "darksiders-4", "darksiders-genesis"]
+        )
+
+        with_ids = [
+            {"name": "Hades", "slug": "hades", "provider_games": [{"service": "steam", "slug": "1145360"}]},
+            {"name": "Hades II", "slug": "hades-ii", "provider_games": [{"service": "steam", "slug": "1145350"}]},
+        ]
+        ranked = rank_lutris_results(with_ids, ["Hades"], {"steam": "1145350"})
+        self.assertEqual(ranked[0]["slug"], "hades-ii")
+
+    def test_title_hints_come_from_the_game_files(self):
+        import json
+
+        from nosteam2steam.identification.manual_adder import detect_title_hints
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            gog = Path(tmp_dir) / "GogGame"
+            gog.mkdir()
+            (gog / "goggame-1207658691.info").write_text(
+                json.dumps({"gameId": "1207658691", "rootGameId": "1207658691", "name": "Unreal Tournament 2004"})
+            )
+            self.assertEqual(
+                detect_title_hints(str(gog / "UT2004.exe"), str(gog)),
+                {"gog_id": "1207658691", "title": "Unreal Tournament 2004"},
+            )
+
+            unity = Path(tmp_dir) / "UnityGame"
+            (unity / "hk_Data").mkdir(parents=True)
+            (unity / "hk_Data" / "app.info").write_text("Team Cherry\nHollow Knight")
+            self.assertEqual(detect_title_hints(str(unity / "hk.exe"), str(unity)), {"title": "Hollow Knight"})
+
+            steam = Path(tmp_dir) / "SteamGame"
+            steam.mkdir()
+            (steam / "steam_appid.txt").write_text("1145360")
+            repo = MagicMock()
+            repo.get_by_steam_id.return_value = {"game_name": "Hades"}
+            self.assertEqual(
+                detect_title_hints(str(steam / "x.exe"), str(steam), repo), {"steam_id": "1145360", "title": "Hades"}
+            )
+            # Valve's test app says nothing about the game.
+            (steam / "steam_appid.txt").write_text("480")
+            self.assertEqual(detect_title_hints(str(steam / "x.exe"), str(steam), repo), {})
+
+    def test_search_another_title_then_choose_a_result(self):
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            sync_dir = Path(tmp_dir) / "Games"
+            game = sync_dir / "D3"
+            game.mkdir(parents=True)
+            exe = game / "D3.exe"
+            exe.touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+
+            def search(query, session=None):
+                if query == "Darksiders":
+                    return [{"name": "Darksiders III", "slug": "darksiders-iii", "year": 2018}]
+                return []
+
+            with patch("nosteam2steam.identification.manual_adder.ui") as mock_ui, patch(
+                "nosteam2steam.identification.manual_adder.search_lutris_games", side_effect=search
+            ) as mock_search, patch("nosteam2steam.identification.manual_adder.ManifestRepository") as mock_repo_cls, patch(
+                "nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[str(sync_dir)]
+            ):
+                mock_ui.select_path.return_value = str(exe)
+                mock_ui.show_entry.side_effect = ["D3", "Darksiders 3"]
+                mock_ui.show_menu.side_effect = ["retry", "1"]
+                mock_ui.ask_question.return_value = False
+                mock_repo_cls.return_value.get_by_name.return_value = None
+                mock_repo_cls.return_value.get_by_exe.return_value = None
+                self.assertTrue(manual_add_game(db))
+
+            # The second title was searched without its number as well.
+            self.assertIn("Darksiders", [c.args[0] for c in mock_search.call_args_list])
+            self.assertEqual(mock_ui.show_entry.call_args_list[1].kwargs["default"], "D3")
+            self.assertEqual(db.get_installed_games()["D3"]["name"], "Darksiders III")
+
+    def test_generic_executable_names_do_not_pick_save_paths(self):
+        from nosteam2steam.identification.manual_adder import _load_save_manifest_metadata
+
+        repo = MagicMock()
+        repo.get_by_name.return_value = None
+        repo.get_by_exe.return_value = {"game_name": "Some Other Game", "files": {"<base>/save": {}}}
+        self.assertEqual(_load_save_manifest_metadata("My Game", "Game.exe", repo), ({}, None))
+        self.assertEqual(_load_save_manifest_metadata("My Game", "javaw.exe", repo), ({}, None))
+        repo.get_by_exe.assert_not_called()
+
+        # The store ID of the chosen game is exact, whatever the title is called.
+        repo.get_by_steam_id.return_value = {"game_name": "Hades", "files": {"<home>/hades": {}}}
+        files, _ = _load_save_manifest_metadata("HADES (2020)", "Hades.exe", repo, {"steam": "1145360"})
+        self.assertEqual(files, {"<home>/hades": {}})
 
     def test_load_unmatched_candidates(self):
-        import json
         from pathlib import Path
+
         from nosteam2steam.identification.manual_adder import load_unmatched_candidates
 
         with tempfile.TemporaryDirectory() as tmp_dir:
-            cand_file = Path(tmp_dir) / "unmatched.json"
+            from nosteam2steam.user_state import UserStateDatabase
+
             real_exe = Path(tmp_dir) / "game.exe"
             real_exe.touch()
 
@@ -132,18 +324,17 @@ class TestManualAdder(unittest.TestCase):
                 {"folder_name": "GameA", "exe_path": str(real_exe)},
                 {"folder_name": "GameB", "exe_path": str(Path(tmp_dir) / "nonexistent.exe")},
             ]
-            cand_file.write_text(json.dumps(cand_data))
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+            db.save_unmatched_candidates(cand_data)
 
-            with patch("nosteam2steam.identification.manual_adder.UNMATCHED_CANDIDATES_FILE", cand_file):
-                loaded = load_unmatched_candidates()
-                self.assertEqual(len(loaded), 1)
-                self.assertEqual(loaded[0]["folder_name"], "GameA")
+            loaded = load_unmatched_candidates(db)
+            self.assertEqual(len(loaded), 1)
+            self.assertEqual(loaded[0]["folder_name"], "GameA")
 
     @patch("nosteam2steam.identification.manual_adder.ui")
     @patch("nosteam2steam.identification.manual_adder.search_lutris_games")
     @patch("nosteam2steam.identification.manual_adder.ManifestRepository")
     def test_manual_add_game_unmatched_cleanup(self, mock_repo_cls, mock_search, mock_ui):
-        import json
         from pathlib import Path
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -152,15 +343,17 @@ class TestManualAdder(unittest.TestCase):
             exe_path = str(game_folder / "game.exe")
             Path(exe_path).touch()
 
-            cand_file = Path(tmp_dir) / "unmatched.json"
+            from nosteam2steam.user_state import UserStateDatabase
+
             cand_data = [
                 {"folder_name": "MyGame", "exe_path": exe_path},
                 {"folder_name": "OtherGame", "exe_path": "/some/other/game.exe"},
             ]
-            cand_file.write_text(json.dumps(cand_data))
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+            db.save_unmatched_candidates(cand_data)
 
             # Menu choice '1' selects the candidate
-            mock_ui.show_menu.side_effect = ["1", None]
+            mock_ui.show_menu.side_effect = ["1", "register"]
             mock_ui.show_entry.return_value = "MyGame"
             mock_search.return_value = []
             mock_ui.ask_question.return_value = False
@@ -170,15 +363,55 @@ class TestManualAdder(unittest.TestCase):
             mock_repo.get_by_exe.return_value = None
             mock_repo_cls.return_value = mock_repo
 
-            with patch("nosteam2steam.identification.manual_adder.DEFAULT_GAMES_INFO_PATH", f"{tmp_dir}/games.json"), \
-                 patch("nosteam2steam.identification.manual_adder.UNMATCHED_CANDIDATES_FILE", cand_file):
-                success = manual_add_game()
-                self.assertTrue(success)
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                success = manual_add_game(db)
+            self.assertTrue(success)
 
-                # Verify cand_file removed MyGame
-                remaining = json.loads(cand_file.read_text())
-                self.assertEqual(len(remaining), 1)
-                self.assertEqual(remaining[0]["folder_name"], "OtherGame")
+            # Verify the selected candidate was removed
+            remaining = db.get_unmatched_candidates()
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(remaining[0]["folder_name"], "OtherGame")
+
+    @patch("nosteam2steam.identification.manual_adder.ui")
+    @patch("nosteam2steam.identification.manual_adder.search_lutris_games")
+    @patch("nosteam2steam.identification.manual_adder.ManifestRepository")
+    def test_candidate_with_several_executables_lets_the_user_pick_one(self, mock_repo_cls, mock_search, mock_ui):
+        """The executable guessed for an unidentified folder can be wrong (a 32-bit build,
+        a tool): the user picks among the folder's executables, and the folder leaves the
+        candidates even though another executable than the guessed one was registered."""
+        from nosteam2steam.user_state import UserStateDatabase
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            folder = Path(tmp_dir) / "MyGame"
+            (folder / "x64").mkdir(parents=True)
+            guessed, wanted = str(folder / "MyGame.exe"), str(folder / "x64" / "MyGame64.exe")
+            Path(guessed).touch()
+            Path(wanted).touch()
+            db = UserStateDatabase(f"{tmp_dir}/state.sqlite3", auto_migrate=False)
+            db.save_unmatched_candidates([
+                {"folder_name": "MyGame", "folder_path": str(folder), "exe_path": guessed, "all_exes": [guessed, wanted]},
+                {"folder_name": "OtherGame", "folder_path": f"{tmp_dir}/OtherGame", "exe_path": "/some/other/game.exe"},
+            ])
+
+            mock_ui.show_menu.side_effect = ["1", "2", "register"]
+            mock_ui.show_entry.return_value = "MyGame"
+            mock_ui.ask_question.return_value = False
+            mock_search.return_value = []
+            mock_repo = MagicMock()
+            mock_repo.get_by_name.return_value = None
+            mock_repo.get_by_exe.return_value = None
+            mock_repo.get_by_store_id.return_value = None
+            mock_repo_cls.return_value = mock_repo
+
+            with patch("nosteam2steam.identification.manual_adder.load_sync_folders", return_value=[tmp_dir]):
+                self.assertTrue(manual_add_game(db))
+
+            executables_menu = mock_ui.show_menu.call_args_list[1].kwargs["menu_items"]
+            self.assertEqual(
+                [label for _key, label in executables_menu[:2]], ["MyGame.exe", os.path.join("x64", "MyGame64.exe")]
+            )
+            self.assertEqual(db.get_installed_games()["MyGame"]["exe_path"], wanted)
+            self.assertEqual([c["folder_name"] for c in db.get_unmatched_candidates()], ["OtherGame"])
 
     def test_unmatched_candidates_pure_user_state_db(self):
         from nosteam2steam.identification.manual_adder import _purge_unmatched_candidate, load_unmatched_candidates

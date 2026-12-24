@@ -46,14 +46,13 @@ class PathConverter:
 
     @staticmethod
     def _should_process_path(path_info, tags, game_data=None):
-        if not tags:
-            return True
-
-        tags_set = set(tags)
-        has_save = "save" in tags_set
-        only_config = tags_set == {"config"}
-
-        if not has_save and only_config:
+        """Whether a Ludusavi path holds saves of this game: not a configuration-only path,
+        and, for a Windows game, not one the manifest restricts to Linux or macOS. The OS
+        check also applies to untagged paths (3737 of them in the manifest): the Linux
+        variant of ``<home>/...`` is the user's real home, where the native version of
+        the same game keeps its own saves."""
+        tags_set = set(tags or [])
+        if tags_set == {"config"}:
             logger.debug(f"Filtered by tags - Configuration only: {path_info}")
             return False
 

@@ -25,6 +25,15 @@ class TestPathConverter(unittest.TestCase):
         # Combined config + save tag should be accepted
         self.assertTrue(PathConverter._should_process_path({}, ["config", "save"]))
 
+    def test_paths_for_another_os_are_skipped_for_windows_games_even_without_tags(self):
+        windows_game = {"exe_path": "/Games/Game/game.exe"}
+        linux_only = {"when": [{"os": "linux"}]}
+        self.assertFalse(PathConverter._should_process_path(linux_only, [], windows_game))
+        self.assertFalse(PathConverter._should_process_path(linux_only, ["save"], windows_game))
+        self.assertTrue(PathConverter._should_process_path({"when": [{"os": "windows"}]}, [], windows_game))
+        self.assertTrue(PathConverter._should_process_path({"when": [{"store": "steam"}]}, [], windows_game))
+        self.assertTrue(PathConverter._should_process_path(linux_only, [], {"exe_path": "/Games/Game/game.sh"}))
+
     def test_transform_path_win_app_data(self):
         game_data = {"app_id_short": "292030"}
         result = transform_path_from_windows_to_proton("<winAppData>/CDProjektRed/Witcher3", game_data)

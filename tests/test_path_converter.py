@@ -34,6 +34,11 @@ class TestPathConverter(unittest.TestCase):
         self.assertTrue(PathConverter._should_process_path({"when": [{"store": "steam"}]}, [], windows_game))
         self.assertTrue(PathConverter._should_process_path(linux_only, [], {"exe_path": "/Games/Game/game.sh"}))
 
+    def test_store_app_id_is_replaced_only_as_a_whole_folder_name(self):
+        game_data = {"app_id_short": "3000000000", "steam_app_id": "220"}
+        result = transform_path_from_windows_to_proton("%APPDATA%\\Game2200\\220\\save", game_data)
+        self.assertTrue(str(result).endswith("users/steamuser/AppData/Roaming/Game2200/3000000000/save"), result)
+
     def test_transform_path_win_app_data(self):
         game_data = {"app_id_short": "292030"}
         result = transform_path_from_windows_to_proton("<winAppData>/CDProjektRed/Witcher3", game_data)

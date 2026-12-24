@@ -471,10 +471,14 @@ def transform_path_from_windows_to_proton(windows_path, game_data, steamdeck_pat
 
     expanded_path = _expand_placeholders_to_windows(windows_path, game_data)
 
-    if "steam_app_id" in game_data:
-        steam_app_id_str = str(game_data["steam_app_id"])
-        app_id_short_str = str(game_data.get("app_id_short", ""))
-        expanded_path = expanded_path.replace(steam_app_id_str, app_id_short_str)
+    steam_app_id = str(game_data.get("steam_app_id") or "")
+    app_id_short = str(game_data.get("app_id_short") or "")
+    if steam_app_id and app_id_short:
+        # A folder named after the store App ID belongs to the shortcut's ID here; digits
+        # inside another name ("Game2200" for App ID 220) are left alone.
+        expanded_path = re.sub(
+            rf"(?<![^/\\]){re.escape(steam_app_id)}(?![^/\\])", app_id_short, expanded_path
+        )
 
     env_vars = {
         "%USERDOCUMENTS%": "users/steamuser/Documents",

@@ -7,7 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from nosteam2steam.backup.creator import ExistingBackupError, verify_and_create_missing_backup
-from nosteam2steam.backup.inventory import generate_games_inventory, load_games_backup_inventory, load_games_mapping
+from nosteam2steam.backup.inventory import (
+    find_inventory_name,
+    generate_games_inventory,
+    load_games_backup_inventory,
+    load_games_mapping,
+)
 from nosteam2steam.config import get_backups_directory
 from nosteam2steam.ui import with_progress
 
@@ -170,7 +175,7 @@ def restore_lost_saves(
     if inventory is None:
         return
 
-    missing_games = [g for g in games_mapping if g not in inventory]
+    missing_games = [g for g, data in games_mapping.items() if find_inventory_name(g, data, inventory, db_target) is None]
     if not missing_games:
         return
 

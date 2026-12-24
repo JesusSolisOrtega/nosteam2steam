@@ -13,6 +13,7 @@ from nosteam2steam.backup.archive import list_versions
 from nosteam2steam.backup.conflict import show_backup_selection_dialog, show_sync_conflict_dialog
 from nosteam2steam.backup.creator import ExistingBackupError, _prefix_dir_for, verify_and_create_missing_backup
 from nosteam2steam.backup.inventory import (
+    find_inventory_name,
     find_sync_conflict_copies,
     generate_games_inventory,
     load_games_backup_inventory,
@@ -91,9 +92,10 @@ def _sync_game(
     backups_path: Path,
     report: SyncReport,
     interactive: bool,
+    inventory_name: Optional[str] = None,
 ) -> None:
     choose = show_backup_selection_dialog if interactive else None
-    backups = find_game_backups(game_name, inventory, record, backups_path, choose)
+    backups = find_game_backups(game_name, inventory, record, backups_path, choose, inventory_name)
     if not backups:
         logger.warning(f"No backup found for {game_name}")
         return
@@ -170,7 +172,8 @@ def run_sync(
             )
             logger.info(f"► Processing {game_name}")
             try:
-                if game_name not in inventory:
+                inventory_name = find_inventory_name(game_name, game_data, inventory, db)
+                if inventory_name is None:
                     try:
                         if verify_and_create_missing_backup(game_name, games_mapping, inventory, record):
                             inventory_changed = True
@@ -182,13 +185,16 @@ def run_sync(
                         # device): rebuild it and synchronize against that archive instead.
                         logger.warning(f"{e}; rebuilding the inventory before synchronizing {game_name}")
                         inventory = generate_games_inventory(backups_path=target_backups, db=db) or inventory
-                        if game_name not in inventory:
+                        inventory_name = find_inventory_name(game_name, game_data, inventory, db)
+                        if inventory_name is None:
                             report.failed.append(game_name)
                             continue
                 if not game_data.get("app_id_short"):
                     logger.warning(f"Game {game_name} without short ID")
                     continue
-                _sync_game(game_name, game_data, inventory, record, target_backups, report, interactive)
+                _sync_game(
+                    game_name, game_data, inventory, record, target_backups, report, interactive, inventory_name
+                )
             except Exception as e:
                 logger.error(f"Error synchronizing {game_name}: {e}", exc_info=True)
                 report.failed.append(game_name)

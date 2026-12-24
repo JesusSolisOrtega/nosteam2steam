@@ -717,3 +717,73 @@ class TestDifferentialRestore(TempDirTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBackupOfAGameNamedOtherwise(TestInventoryFreshness):
+    """A GBM archive carries GBM's name for the game, which can differ from the name the
+    game is registered under (Lutris': "Baldur's Gate 3" / GBM's "Baldur's Gate III")."""
+
+    def setUp(self):
+        super().setUp()
+        exe = self.tmp / "Games" / "BG3" / "bin" / "bg3.exe"
+        write(exe, b"MZ")
+        self.save = exe.parent / "save"
+        write(self.save / "slot.sav", b"v1")
+        gbm = {
+            "original_name": "Baldur's Gate III",
+            "GBM_ID": "bg3-gbm-id",
+            "ProcessName": "bg3",
+            "windows_path": "save",
+            "is_folder": True,
+            "FileType": "",
+            "ExcludeList": "",
+            "OS": 1,
+            "Tags": [],
+        }
+        self.mapping = {
+            "Baldur's Gate 3": {"app_id_short": "123", "exe_path": str(exe), "install_dir": "BG3", "gbm_config": gbm}
+        }
+
+    def sync(self):
+        from nosteam2steam.backup import manager
+
+        with patch.object(manager, "load_games_mapping", return_value=self.mapping), patch(
+            "nosteam2steam.backup.creator.get_backups_directory", return_value=self.backups
+        ), patch("nosteam2steam.backup.creator._record_gbm_history"):
+            return manager.run_sync(db=self.db, backups_path=self.backups, interactive=False)
+
+    def test_later_runs_synchronize_with_the_archive_created_under_the_gbm_name(self):
+        self.assertEqual(self.sync()["created"], 1)
+        archive = self.backups / "Baldur's Gate III" / "Baldur's Gate III.7z"
+        self.assertTrue(archive.exists())
+
+        write(self.save / "slot.sav", b"v2")
+        report = self.sync()
+        self.assertEqual((report["failed"], report["pushed"], report["created"]), ([], 1, 0))
+        with read_archive(archive) as contents:
+            self.assertEqual(contents.files["slot.sav"].read_bytes(), b"v2")
+
+        report = self.sync()
+        self.assertEqual((report["failed"], report["synced"]), ([], 1))
+
+    def test_a_renamed_game_finds_its_archive_by_the_recorded_configuration_id(self):
+        from nosteam2steam.backup.inventory import find_inventory_name
+
+        archive = self.add_game("Old Title")  # config_id "cfg" (META)
+        inventory = self.load()
+        self.assertIsNone(find_inventory_name("New Title", {"install_dir": "Folder"}, inventory, self.db))
+        self.db.record_id_association("Folder", "gbm_config", "cfg")
+        self.assertEqual(find_inventory_name("New Title", {"install_dir": "Folder"}, inventory, self.db), "Old Title")
+        # A similar name alone is not enough: it could be another game.
+        self.assertIsNone(find_inventory_name("old title", {}, inventory, self.db))
+        self.assertTrue(archive.exists())
+
+    def test_lost_saves_search_skips_a_game_whose_archive_has_the_gbm_name(self):
+        from nosteam2steam.backup import lost_saves
+
+        self.sync()
+        with patch.object(lost_saves, "load_games_mapping", return_value=self.mapping), patch.object(
+            lost_saves, "_restore_via_historical", return_value=(False, [])
+        ) as historical:
+            lost_saves.restore_lost_saves(db=self.db, backups_path=self.backups, search_mode="historical")
+        historical.assert_not_called()

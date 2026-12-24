@@ -492,6 +492,7 @@ The cataloging engine (`nosteam2steam.backup.inventory`) indexes existing save a
         "Hollow Knight [uuid-1234].7z": {
           "original_path": "<winRegistry>/HKEY_CURRENT_USER/Software/Team Cherry",
           "folder_save": "true",
+          "config_id": "8a3c…",
           "modification_date": "2026-10-30T00:10:00.000000",
           "size_bytes": 1048576,
           "has_registry": true
@@ -501,6 +502,8 @@ The cataloging engine (`nosteam2steam.backup.inventory`) indexes existing save a
   ]
 }
 ```
+
+The inventory is keyed by the game name stored in each archive (`GameData/Name`), which is not always the name the game is registered under: GBM archives carry GBM's name (*Baldur's Gate III* for a game Lutris names *Baldur's Gate 3*), and a game can be renamed after its first backup. `find_inventory_name` looks for the registered name first, then for an archive whose configuration ID (`config_id`, GBM's `ID` or the UUIDv5 NoSteam2Steam generates) is the game's GBM ID or one recorded for it in `game_id_history` (`gbm_config`, written whenever a backup is created). Names are not compared loosely, since two games with similar names would share a backup. Up to 2.0.1 such a game was treated as having no backup on every run: its archive was rebuilt from the local save each time, so progress from another device was overwritten and never restored.
 
 1. **Size and Registry Metrics:** Each archive entry records `size_bytes` and a boolean `has_registry` flag, displayed in backup selection dialogs (`[REGISTRY]` marker and formatted metric strings).
 2. **Windows Registry Preservation:** When save paths target `<winRegistry>`, `nosteam2steam.backup.registry` parses Proton `user.reg` and `system.reg` hives, serializes relevant subkeys into an isolated `_registry_backup.reg` text stream, and embeds it inside the `.7z` container. On restoration, keys are merged cleanly into the destination prefix.

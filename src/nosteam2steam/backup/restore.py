@@ -22,10 +22,10 @@ BackupChooser = Callable[[List[Dict[str, Any]]], int]
 
 
 def _collect_all_game_backups(
-    game_name: str, inventory: Dict[str, Any], backups_path: Path
+    inventory_name: str, inventory: Dict[str, Any], backups_path: Path
 ) -> List[Dict[str, Any]]:
     all_backups: List[Dict[str, Any]] = []
-    for entry in inventory.get(game_name, []):
+    for entry in inventory.get(inventory_name, []):
         folder = entry["folder"]
         folder_path = backups_path / folder
         if not folder_path.exists():
@@ -92,14 +92,17 @@ def find_game_backups(
     record: SyncRecords,
     backups_path: Union[str, Path],
     choose: Optional[BackupChooser] = None,
+    inventory_name: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Returns one backup entry per original save path of ``game_name``.
 
-    When several archives cover the same save path, an archive already present in the
-    sync record wins; otherwise ``choose`` decides (interactive) or the newest is used.
-    Each entry carries ``file`` (Path) and ``metadata`` (inventory metadata).
+    ``inventory_name`` is the name the archives carry when it differs from the game's
+    (``find_inventory_name``); records stay under ``game_name``. When several archives
+    cover the same save path, an archive already present in the sync record wins;
+    otherwise ``choose`` decides (interactive) or the newest is used. Each entry carries
+    ``file`` (Path) and ``metadata`` (inventory metadata).
     """
-    all_backups = _collect_all_game_backups(game_name, inventory, Path(backups_path))
+    all_backups = _collect_all_game_backups(inventory_name or game_name, inventory, Path(backups_path))
     by_path: Dict[str, List[Dict[str, Any]]] = {}
     for backup in all_backups:
         by_path.setdefault(backup["original_path"], []).append(backup)

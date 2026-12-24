@@ -160,7 +160,13 @@ def _resolve_archive_metadata(
 
     # Fast path: reuse cached metadata if mtime matches (entries cached before FileType/
     # ExcludeList were stored are re-read once)
-    if cached_folder and cached_file_meta and "original_path" in cached_file_meta and "FileType" in cached_file_meta:
+    if (
+        cached_folder
+        and cached_file_meta
+        and "original_path" in cached_file_meta
+        and "FileType" in cached_file_meta
+        and "config_id" in cached_file_meta
+    ):
         try:
             cached_dt = datetime.fromisoformat(cached_file_meta["modification_date"])
             if abs(cached_dt.timestamp() - current_mtime) < 1.0:
@@ -173,6 +179,7 @@ def _resolve_archive_metadata(
                         "process_name": cached_folder.get("executable", ""),
                         "FileType": cached_file_meta.get("FileType", ""),
                         "ExcludeList": cached_file_meta.get("ExcludeList", ""),
+                        "config_id": cached_file_meta.get("config_id", ""),
                     },
                     "timestamp": current_mtime,
                     "size_bytes": cached_file_meta.get("size_bytes", current_size),
@@ -212,6 +219,7 @@ def _build_game_entry(
                 "folder_save": b["metadata"].get("folder_save", "true"),
                 "FileType": b["metadata"].get("FileType", ""),
                 "ExcludeList": b["metadata"].get("ExcludeList", ""),
+                "config_id": b["metadata"].get("config_id", ""),
                 "modification_date": datetime.fromtimestamp(b["timestamp"]).isoformat(),
                 "size_bytes": b.get("size_bytes", 0),
                 "has_registry": b.get("has_registry", False),
@@ -277,6 +285,44 @@ def generate_games_inventory(
     database.save_backup_inventory(inventory, fingerprint=fingerprint)
     logger.info("Inventory generated and saved to UserStateDatabase")
     return inventory
+
+
+def find_inventory_name(
+    game_name: str,
+    game_data: Optional[Dict[str, Any]],
+    inventory: Dict[str, Any],
+    db: Optional[UserStateDatabase] = None,
+) -> Optional[str]:
+    """The inventory name of a game's backups, or None when it has none.
+
+    The inventory is keyed by the game name stored in each archive. GBM archives carry
+    GBM's name for the game, which can differ from the name the game is registered under
+    (Lutris' "Baldur's Gate 3", GBM's "Baldur's Gate III"), and a game can be renamed
+    after its first backup. Such archives are found by their configuration ID (GBM's ID,
+    or the one NoSteam2Steam generated): the game's GBM configuration and every ID
+    recorded for it in ``game_id_history``. Names are not compared loosely: a game would
+    be synchronized with another game's backup.
+    """
+    if game_name in inventory:
+        return game_name
+    ids = set()
+    gbm_config = (game_data or {}).get("gbm_config")
+    if isinstance(gbm_config, dict) and gbm_config.get("GBM_ID"):
+        ids.add(str(gbm_config["GBM_ID"]))
+    try:
+        database = user_db(db)
+        for target in {str((game_data or {}).get("install_dir") or ""), game_name} - {""}:
+            ids.update(database.get_all_known_ids(target, id_type="gbm_config"))
+    except Exception as e:
+        logger.debug(f"Could not read the configuration IDs recorded for {game_name}: {e}")
+    if not ids:
+        return None
+    for name, entries in inventory.items():
+        for entry in entries:
+            if any(meta.get("config_id") in ids for meta in entry.get("7z_files", {}).values()):
+                logger.info(f"Backups of {game_name} are stored as {name}")
+                return str(name)
+    return None
 
 
 def load_games_backup_inventory(
